@@ -1,0 +1,64 @@
+{
+	"kpr_options_menu_title" : "Keepers",
+	"kpr_options_menu_desc"  : "",
+
+	"kpr_options_filter_mode_title" : "Filtrar gritos",
+	"kpr_options_filter_mode_desc" : "As ordens são bloqueadas a menos que você segure a tecla de controle.\nA tecla padrão é 'left shift', você pode alterá-la em 'mods/saves/keepers.txt'.",
+
+	"kpr_options_multi_filter_mode_a" : "Nenhum",
+	"kpr_options_multi_filter_mode_b" : "Apenas bloqueios",
+	"kpr_options_multi_filter_mode_c" : "Todos",
+
+	"kpr_options_delayed_awakening_input_title" : "Entrada atrasada para despertar bot em furtividade",
+	"kpr_options_delayed_awakening_input_desc" : "Segure a tecla de controle 'parar IA' por 0,5 seg para despertar um bot em furtividade.\nSe usado em combate, ele usará o comportamento não atribuído ao primário e secundário.",
+
+	"kpr_options_hold_primary_interaction_emulates_secondary_interaction_title" : "Emular entrada 'parar IA'",
+	"kpr_options_hold_primary_interaction_emulates_secondary_interaction_desc" : "Destinado a jogadores de VR sem um botão 'parar IA'.\nSe ativado, segurar o controle de interação por 0,5 seg emitirá um evento 'parar IA'.",
+
+	"kpr_options_teamais_can_interact_title" : "TeamAIs podem fazer interações",
+	"kpr_options_teamais_can_interact_desc" : "Os bots podem ser enviados via marcadores personalizados para interagir com qualquer coisa acessível que não exija item especial. Em troca, a vida deles regenera em blocos de 10% e o período de graça é reduzido significativamente.",
+
+	"kpr_options_faster_but_weaker_while_carrying_title" : "Mais rápido, mas mais fraco ao carregar",
+	"kpr_options_faster_but_weaker_while_carrying_desc" : "A penalidade de movimento é reduzida pela metade ao carregar uma bolsa pesada, mas a taxa de regeneração também.",
+
+	"kpr_options_interaction_timer_multiplier_title" : "Multiplicador de tempo de interação",
+	"kpr_options_interaction_timer_multiplier_desc" : "Desacelera as interações; um valor de 2 significa que um bot levará 2 vezes o tempo normal para interagir.",
+
+	"kpr_options_show_joker_health_title" : "Mostrar vida dos jokers",
+	"kpr_options_show_joker_health_desc" : "Exibe a barra de vida do joker à direita do nome dele.",
+
+	"kpr_options_show_my_joker_name_title" : "Mostrar nome dos meus jokers",
+	"kpr_options_show_my_joker_name_desc" : "Usa um nome personalizado para os seus jokers.",
+
+	"kpr_options_send_my_joker_name_title" : "Enviar nome dos meus jokers",
+	"kpr_options_send_my_joker_name_desc" : "Sincroniza o nome dos seus jokers.",
+
+	"kpr_options_show_other_jokers_names_title" : "Mostrar nomes dos jokers de outros",
+	"kpr_options_show_other_jokers_names_desc" : "Exibe os nomes personalizados definidos por outros jogadores para os jokers deles.",
+
+	"kpr_keybind_follow_title" : "Ordenar que todos os bots sigam",
+	"kpr_keybind_follow_desc" : "",
+
+	"kpr_keybind_stay_title" : "Ordenar que todos os bots mantenham posição",
+	"kpr_keybind_stay_desc" : "",
+
+	"kpr_options_primary_mode_title" : "Ao apertar [F] (Gritar com o Bot)",
+	"kpr_options_primary_mode_desc" : "Define o modo aplicado ao olhar para um bot (ou marcar waypoint) e apertar [F] (Gritar/Interagir).",
+
+	"kpr_options_secondary_mode_title" : "Ao apertar [Z] (Parar IA)",
+	"kpr_options_secondary_mode_desc" : "Define o modo aplicado ao usar a tecla secundaria [Z] (Parar IA do jogo).",
+
+	"kpr_options_keybind_mode_title" : "Ao apertar a Hotkey (Todos os Bots)",
+	"kpr_options_keybind_mode_desc" : "Define o modo aplicado quando voce usa a tecla de atalho 'Ordenar que todos os bots mantenham posicao'.",
+
+	"kpr_options_multi_interaction_mode_a" : "Seguir jogador (Normal)",
+	"kpr_options_multi_interaction_mode_b" : "Parado Fixo (Escudo - Imovel)",
+	"kpr_options_multi_interaction_mode_c" : "Defender + Cobertura (Busca cover perto)",
+	"kpr_options_multi_interaction_mode_d" : "Patrulhar Area (Raio de 6m)",
+
+	"kpr_options_joker_name_title" : "Nome dos meus jokers",
+	"kpr_options_joker_name_desc"  : "Dê um nome aos seus jokers.",
+
+	"kpr_options_joker_speed_title" : "Jokers se movem como TeamAIs",
+	"kpr_options_joker_speed_desc"  : "Os jokers usarão as configurações de velocidade e supressão usadas pelos bots."
+}
