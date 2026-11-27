@@ -6,7 +6,7 @@
   "image": "tdlq.dds",
   "color": "0.52 1 0",
   "contact": "https://github.com/dgmods-pd2/Keepers",
-  "version": "239.3",
+  "version": "239.4",
   "priority": 10,
   "updates": [
     {
