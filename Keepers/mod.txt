@@ -1,6 +1,6 @@
 {
   "blt_version": 2,
-  "name": "Keepers",
+  "name": "Keepers [DG Fork]",
   "description": "Give the ability to issue orders to your AI teammates and jokers.",
   "author": "TdlQ\n    code maintenance by BangL\n    russian translation by chrom[K]a\n    thai translation by NewPJzuza\n    italian translation by LycanCHKN\n    chinese translation by Arknights\n    spanish translation by Kilowide\n    248.2 fork maintenance by met94",
   "image": "tdlq.dds",
