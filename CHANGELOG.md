@@ -1,5 +1,9 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.5] - 2026-11-27
+### Corrigido
+- Atualizadas as `dependencies` em `mod.txt` (`GoonMod's Custom Waypoints [DG Fork]` e `No Duplicated Bullets [DG Fork]`) para apontar para os repositórios `dgmods-pd2` em vez das URLs mortas de `pd2mods.z77.fr`.
+
 ## [239.4] - 2026-11-27
 ### Adicionado
 - **Base Atualizada:** Migrado da v157 antiga para o fork da comunidade (`met94/payday2-mod-Keepers` v239.3).
