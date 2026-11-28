@@ -3,14 +3,24 @@ if _G[key] then return else _G[key] = true end
 
 local kpr_original_copbrain_isavailableforassignment = CopBrain.is_available_for_assignment
 function CopBrain:is_available_for_assignment(objective)
+	if objective and objective.type == 'revive' then
+		local cur = self._logic_data and self._logic_data.objective
+		if cur and cur.type == 'revive' then
+			return false
+		end
+		local cd = self._unit and self._unit:character_damage()
+		if cd and ((cd.need_revive and cd:need_revive()) or (cd.arrested and cd:arrested()) or (cd.dead and cd:dead())) then
+			return false
+		end
+		return true
+	end
+
 	if self._logic_data.kpr_is_keeper then
 		if not objective then
 			return
 		end
 
-		if objective.type == 'revive' then
-			-- qued
-		elseif objective.kpr_recruit_keepers_dis
+		if objective.kpr_recruit_keepers_dis
 			and objective.kpr_recruit_keepers_around_pos
 			and mvector3.distance(self._unit:position(), objective.kpr_recruit_keepers_around_pos) <= objective.kpr_recruit_keepers_dis
 		then
@@ -170,7 +180,15 @@ function CopBrain:set_objective(new_objective, params)
 						params = Keepers:get_special_mode_values(self._unit)
 					end
 					restore_special_mode_list[self._unit] = params
-					Keepers:set_state(Keepers:get_lua_networking_text(ext_data, self._unit, 1), false)
+					local ub = self._unit:base()
+					if ub then
+						ub.kpr_is_keeper = false
+						ub.kpr_keep_position = nil
+						ub.kpr_anchor_position = nil
+						ub.kpr_mode = 1
+					end
+					data.kpr_is_keeper = false
+					data.kpr_keep_position = nil
 				end
 
 			elseif new_objective.kpr_recruit_keepers_around_pos and data.kpr_is_keeper then

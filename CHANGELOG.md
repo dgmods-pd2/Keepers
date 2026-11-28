@@ -1,5 +1,14 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.11] - 2026-11-28
+### Corrigido
+- **Eliminada race condition no revive (`lua/groupaistatebase.lua`, `lua/copbrain.lua`, `lua/menumanager.lua`):**
+  - Removido o loop manual `ForceRevive` que competia com o motor nativo e fazia o bot blipar / piscar o ícone infinitamente.
+  - Em `GroupAIStateBase:add_special_objective`, SOs de `revive` em jogadores humanos agora removem o limite de distância (`search_dis_sq = nil`), usam `interval = 0.25`, `base_chance = 1`, `interrupt_dis = -1`, `interrupt_health = 0` e `haste = 'run'`.
+  - Em `CopBrain:is_available_for_assignment`, `revive` agora sempre tem prioridade máxima sobre `kpr_is_keeper` (bots em posição fixa/patrulha).
+  - Em `CopBrain:set_objective`, removida a chamada recursiva `Keepers:set_state(..., false)` que sobrescrevia `revive` com `follow` (agora limpa `kpr_is_keeper` / `kpr_keep_position` diretamente).
+  - `cover_reloading_unit` e `prioritize_threat_for_player` não interferem mais enquanto houver algum jogador caído precisando de revive.
+
 ## [239.10] - 2026-11-28
 ### Corrigido
 - **Bots marcados em posição fixa agora largam a posição para reviver (`lua/groupaistatebase.lua`):**

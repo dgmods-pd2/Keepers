@@ -297,9 +297,34 @@ function Keepers:get_revive_assistants(player_unit)
 	return result
 end
 
+function Keepers:any_player_needs_revive()
+	local session = managers.network and managers.network:session()
+	if not session then
+		return false
+	end
+	for _, peer in pairs(session:all_peers()) do
+		local u = peer and peer:unit()
+		if alive(u) then
+			local cd = u:character_damage()
+			local mov = u:movement()
+			local st = mov and mov.current_state_name and mov:current_state_name()
+			if (cd and ((cd.need_revive and cd:need_revive()) or (cd.arrested and cd:arrested())))
+				or (mov and mov.need_revive and mov:need_revive())
+				or (st == 'bleed_out' or st == 'fatal' or st == 'arrested' or st == 'incapacitated')
+			then
+				return true
+			end
+		end
+	end
+	return false
+end
+
 Keepers._reload_cover_t = Keepers._reload_cover_t or {}
 function Keepers:cover_reloading_unit(reloader_unit)
 	if not Network or not Network:is_server() or not alive(reloader_unit) then
+		return
+	end
+	if self:any_player_needs_revive() then
 		return
 	end
 	local gstate = managers.groupai and managers.groupai:state()
@@ -442,6 +467,9 @@ end
 Keepers._threat_help_t = Keepers._threat_help_t or {}
 function Keepers:prioritize_threat_for_player(victim_unit)
 	if not Network or not Network:is_server() or not alive(victim_unit) then
+		return
+	end
+	if self:any_player_needs_revive() then
 		return
 	end
 	local now = TimerManager:game():time()
