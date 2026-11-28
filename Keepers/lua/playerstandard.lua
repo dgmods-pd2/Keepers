@@ -188,3 +188,15 @@ function PlayerStandard:_get_unit_intimidation_action(intimidate_enemies, intimi
 
 	return kpr_original_playerstandard_getunitintimidationaction(self, intimidate_enemies, intimidate_civilians, intimidate_teammates, only_special_enemies, intimidate_escorts, intimidation_amount, primary_only, detect_only, secondary)
 end
+
+local kpr_original_playerstandard_startactionreload = PlayerStandard._start_action_reload
+function PlayerStandard:_start_action_reload(t)
+	kpr_original_playerstandard_startactionreload(self, t)
+	if Keepers and Keepers.enabled then
+		if Network and Network:is_server() then
+			Keepers:cover_reloading_unit(self._unit)
+		elseif LuaNetworking and LuaNetworking.SendToPeer then
+			LuaNetworking:SendToPeer(1, 'KPR_ReloadCover', '')
+		end
+	end
+end

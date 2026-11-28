@@ -169,4 +169,69 @@ if Network:is_server() then
 		Keepers:dismiss_revive_assistants(unit)
 		kpr_original_groupaistatebase_unregistercriminal(self, unit)
 	end
+
+	local kpr_original_groupaistatebase_addspecialobjective = GroupAIStateBase.add_special_objective
+	function GroupAIStateBase:add_special_objective(id, objective_data)
+		local obj = objective_data and objective_data.objective
+		local patient = obj and obj.type == 'revive' and obj.follow_unit
+		if alive(patient) and managers.network and managers.network:session() and managers.network:session():peer_by_unit(patient) then
+			objective_data.interval = 0.25
+			obj.interrupt_dis = -1
+			obj.interrupt_health = 0
+			obj.haste = 'run'
+
+			DelayedCalls:Add('DelayedModKPR_ForceRevive_' .. tostring(id), 0.35, function()
+				local gstate = managers.groupai and managers.groupai:state()
+				local so = gstate and gstate._special_objectives and gstate._special_objectives[id]
+				if not so or not alive(patient) then
+					return
+				end
+				local p_dmg = patient:character_damage()
+				if not p_dmg or (not p_dmg:need_revive() and not p_dmg:arrested()) then
+					return
+				end
+				for _, record in pairs(gstate:all_AI_criminals()) do
+					local b = record and record.unit
+					local b_obj = alive(b) and b:brain() and b:brain():objective()
+					if b_obj and b_obj.type == 'revive' and b_obj.follow_unit == patient then
+						return
+					end
+				end
+
+				local best_bot, best_dis
+				local p_pos = patient:position()
+				for _, record in pairs(gstate:all_AI_criminals()) do
+					local b = record and record.unit
+					if alive(b) then
+						local cd = b:character_damage()
+						local b_obj = b:brain() and b:brain():objective()
+						local already_reviving = b_obj and b_obj.type == 'revive'
+						if not already_reviving and (not cd or (not cd:need_revive() and not cd:arrested() and not cd:dead())) then
+							local dis = mvector3.distance(b:position(), p_pos)
+							if not best_dis or dis < best_dis then
+								best_dis = dis
+								best_bot = b
+							end
+						end
+					end
+				end
+
+				if alive(best_bot) then
+					local obj_copy = gstate.clone_objective(so.data.objective)
+					best_bot:brain():set_objective(obj_copy)
+					if so.data.admin_clbk then
+						so.data.admin_clbk(best_bot)
+					end
+					if so.non_repeatable then
+						so.administered[best_bot:key()] = true
+					end
+					if so.remaining_usage == 1 then
+						gstate:remove_special_objective(id)
+					end
+				end
+			end)
+		end
+
+		return kpr_original_groupaistatebase_addspecialobjective(self, id, objective_data)
+	end
 end

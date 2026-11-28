@@ -264,14 +264,30 @@ end
 
 function Keepers:get_revive_assistants(player_unit)
 	local result = {}
+	local seen = {}
 
 	local pos = player_unit:position()
 	local peer = managers.network:session():peer_by_unit(player_unit)
 	for _, list in ipairs({self:get_stopped_AI_criminals(), peer and self:get_minions_by_peer(peer:id()) or {}}) do
 		for _, unit in pairs(list) do
-			if unit:base().kpr_keep_position then
+			if alive(unit) and unit:base().kpr_keep_position then
 				local pos2 = unit:position()
 				if math.abs(pos.z - pos2.z) < 200 and mvec3_dis(pos, pos2) < 2000 then
+					seen[unit:key()] = true
+					table.insert(result, unit)
+				end
+			end
+		end
+	end
+
+	for _, record in pairs(managers.groupai:state():all_AI_criminals() or {}) do
+		local unit = record and record.unit
+		if alive(unit) and not seen[unit:key()] and self:can_change_state(unit) then
+			local obj = unit:brain() and unit:brain():objective()
+			if not obj or obj.type ~= 'revive' then
+				local pos2 = unit:position()
+				if math.abs(pos.z - pos2.z) < 250 and mvec3_dis(pos, pos2) < 2000 then
+					seen[unit:key()] = true
 					table.insert(result, unit)
 				end
 			end
@@ -279,6 +295,68 @@ function Keepers:get_revive_assistants(player_unit)
 	end
 
 	return result
+end
+
+Keepers._reload_cover_t = Keepers._reload_cover_t or {}
+function Keepers:cover_reloading_unit(reloader_unit)
+	if not Network or not Network:is_server() or not alive(reloader_unit) then
+		return
+	end
+	local gstate = managers.groupai and managers.groupai:state()
+	if not gstate or gstate:whisper_mode() then
+		return
+	end
+
+	local now = TimerManager:game():time()
+	local ukey = reloader_unit:key()
+	if self._reload_cover_t[ukey] and now - self._reload_cover_t[ukey] < 2.5 then
+		return
+	end
+	self._reload_cover_t[ukey] = now
+
+	local rpos = reloader_unit:position()
+	local best_bot, best_dis
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		if alive(bot) and bot ~= reloader_unit and not bot:base().kpr_is_keeper and self:can_change_state(bot) then
+			local obj = bot:brain() and bot:brain():objective()
+			if not obj or (obj.type ~= 'revive' and not obj.mkp_route) then
+				local dis = mvec3_dis(bot:position(), rpos)
+				if dis < 1500 and (not best_dis or dis < best_dis) then
+					best_dis = dis
+					best_bot = bot
+				end
+			end
+		end
+	end
+
+	if alive(best_bot) and best_dis and best_dis > 350 then
+		local brain = best_bot:brain()
+		local cur_obj = brain:objective()
+		local cover_pos = brain:kpr_get_position_around(rpos, 250) or rpos
+		local nav_seg = managers.navigation:get_nav_seg_from_pos(cover_pos, true)
+		local cover_obj = {
+			type = 'defend_area',
+			pos = cover_pos,
+			nav_seg = nav_seg,
+			attitude = 'engage',
+			stance = 'hos',
+			haste = 'run',
+			scan = true,
+			interrupt_dis = 300,
+			followup_objective = cur_obj or {
+				type = 'follow',
+				scan = true,
+				follow_unit = reloader_unit
+			}
+		}
+		brain:set_objective(cover_obj)
+		DelayedCalls:Add('DelayedModKPR_EndReloadCover_' .. tostring(best_bot:key()), 2.5, function()
+			if alive(best_bot) and best_bot:brain() and best_bot:brain():objective() == cover_obj then
+				best_bot:brain():set_objective(cover_obj.followup_objective)
+			end
+		end)
+	end
 end
 
 function Keepers:dismiss_revive_assistants(rescued_unit)
@@ -753,6 +831,15 @@ function Keepers:process_message(sender, messageType, data)
 	elseif messageType == 'KeepersICON' then
 		if Network:is_client() then
 			self:set_icon(sender, data)
+		end
+
+	elseif messageType == 'KPR_ReloadCover' then
+		if Network:is_server() then
+			local peer = managers.network and managers.network:session() and managers.network:session():peer(sender)
+			local peer_unit = peer and peer:unit()
+			if alive(peer_unit) then
+				self:cover_reloading_unit(peer_unit)
+			end
 		end
 	end
 end

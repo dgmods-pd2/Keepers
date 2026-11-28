@@ -1,5 +1,13 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.6] - 2026-11-27
+### Melhorado
+- **Prioridade Máxima de Revive para Players (`lua/groupaistatebase.lua`):**
+  - SOs de `revive` em jogadores humanos agora usam `interval = 0.25`, `haste = 'run'`, `interrupt_dis = -1` e `interrupt_health = 0` para que o bot corra imediatamente e não aborte o resgate por causa de inimigos próximos.
+  - Se nenhum bot assumir o resgate em `0.35s` (ex.: todos em modo defender/patrulhar/carregando bolsa), o sistema força o bot livre mais próximo a interromper sua tarefa atual e ir levantar o jogador (restaurando o estado anterior ao terminar).
+- **Assistentes de Cobertura no Revive (`lua/menumanager.lua`):** `get_revive_assistants` agora também recruta bots livres dentro de 20m para cobrir o jogador caído enquanto um bot o levanta.
+- **Inteligência de Cobertura ao Recarregar (`lua/menumanager.lua`, `lua/playerstandard.lua`, `lua/copactionreload.lua`):** Quando um jogador (Host ou Cliente via `KPR_ReloadCover`) ou bot recarrega em combate, o bot livre mais próximo (sem rota/defesa fixa) se aproxima para dar cobertura por `2.5s` antes de retornar ao objetivo anterior.
+
 ## [239.5] - 2026-11-27
 ### Corrigido
 - Atualizadas as `dependencies` em `mod.txt` (`GoonMod's Custom Waypoints [DG Fork]` e `No Duplicated Bullets [DG Fork]`) para apontar para os repositórios `dgmods-pd2` em vez das URLs mortas de `pd2mods.z77.fr`.

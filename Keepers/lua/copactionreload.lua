@@ -10,5 +10,8 @@ function CopActionReload:_play_reload()
 			self.kpr_crouched_for_reload = true
 		end
 	end
+	if result and self._unit and self._unit:slot() == 16 and Network and Network:is_server() and Keepers and Keepers.cover_reloading_unit then
+		Keepers:cover_reloading_unit(self._unit)
+	end
 	return result
 end
