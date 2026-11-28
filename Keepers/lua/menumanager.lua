@@ -573,7 +573,9 @@ function Keepers:dismiss_revive_assistants(rescued_unit)
 			self.rescuers[rescued_unit:key()] = nil
 			for unit, params in pairs(restore_special_mode_list) do
 				if self:can_change_state(unit) then
-					self:set_state(self:get_lua_networking_text(params.following_peer_id, unit, params.mode), true, params.keep_position)
+					local mode = params.mode or 1
+					local is_keeper = mode ~= 1
+					self:set_state(self:get_lua_networking_text(params.following_peer_id or 1, unit, mode), is_keeper, params.keep_position)
 				end
 			end
 		end
@@ -613,11 +615,14 @@ function Keepers:patch_carry_speed(speed_modifier)
 end
 
 function Keepers:get_special_mode_values(unit)
-	local u_base = unit:base()
+	local u_base = alive(unit) and unit:base()
+	if not u_base then
+		return { following_peer_id = 1, mode = 1 }
+	end
 	return {
-		following_peer_id = u_base.kpr_following_peer_id,
-		mode = u_base.kpr_mode,
-		keep_position = mvector3.copy(u_base.kpr_keep_position)
+		following_peer_id = u_base.kpr_following_peer_id or 1,
+		mode = u_base.kpr_mode or 1,
+		keep_position = u_base.kpr_keep_position and mvector3.copy(u_base.kpr_keep_position) or nil
 	}
 end
 

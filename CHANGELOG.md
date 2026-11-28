@@ -1,5 +1,9 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.9] - 2026-11-28
+### Corrigido
+- **Access violation (`0x0000000000000000`) em `get_special_mode_values` (`lua/menumanager.lua:620`):** `mvector3.copy(u_base.kpr_keep_position)` recebia `nil` quando um bot livre (que estava apenas seguindo, sem `kpr_keep_position`) era recrutado como assistente de cobertura no revive. Adicionado guard `u_base.kpr_keep_position and mvector3.copy(...) or nil` e restauração correta do modo `follow` em `dismiss_revive_assistants`.
+
 ## [239.8] - 2026-11-27
 ### Corrigido
 - **Crash ao tentar reviver cliente (`lua/groupaistatebase.lua:190`):** `HuskPlayerDamage` (jogadores clientes) não possui o método `:need_revive()`. Adicionada checagem segura (`p_dmg.need_revive and ...` + fallback via `patient:movement():need_revive()` e `current_state_name()`).
