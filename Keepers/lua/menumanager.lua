@@ -359,6 +359,213 @@ function Keepers:cover_reloading_unit(reloader_unit)
 	end
 end
 
+function Keepers:is_baggable_loot_tweak(td)
+	if type(td) ~= 'string' or td == '' then
+		return false
+	end
+	if td:match('deposit') or td:match('lock') or td:match('drill') or td:match('safe') or td:match('door') or td:match('window') or td:match('crate_open') or td:match('carry_drop') or td:match('gage') or td:match('equipment') or td == 'revive' or td == 'free' or td == 'intimidate' or td == 'hostage_trade' then
+		return false
+	end
+	return td:match('money') or td:match('gold') or td:match('coke') or td:match('meth') or td:match('weapon') or td:match('jewelry') or td:match('diamond') or td:match('painting') or td:match('artifact') or td:match('server') or td:match('evidence') or td:match('samurai') or td:match('warhead') or td:match('pku_pig') or td:match('^take_') or td:match('^hold_take_') or td:match('^gen_pku_')
+end
+
+Keepers._bag_loot_t = Keepers._bag_loot_t or {}
+function Keepers:help_bag_nearby_loot(player_unit, origin_pos)
+	if not Network or not Network:is_server() or not alive(player_unit) then
+		return
+	end
+	local now = TimerManager:game():time()
+	local ukey = player_unit:key()
+	if self._bag_loot_t[ukey] and now - self._bag_loot_t[ukey] < 1.5 then
+		return
+	end
+	self._bag_loot_t[ukey] = now
+
+	local gstate = managers.groupai and managers.groupai:state()
+	if not gstate then
+		return
+	end
+	origin_pos = origin_pos or player_unit:position()
+
+	local free_bots = {}
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		if alive(bot) and not bot:base().kpr_is_keeper and self:can_change_state(bot) then
+			local mov = bot:movement()
+			local obj = bot:brain() and bot:brain():objective()
+			local carrying = mov and mov.carrying_bag and mov:carrying_bag()
+			if not carrying and (not obj or (obj.type ~= 'revive' and not obj.mkp_route and obj.type ~= 'act')) then
+				if mvec3_dis(bot:position(), origin_pos) < 1800 then
+					table.insert(free_bots, bot)
+				end
+			end
+		end
+	end
+
+	if #free_bots == 0 then
+		return
+	end
+
+	local targets = {}
+	for _, int_unit in ipairs(managers.interaction and managers.interaction._interactive_units or {}) do
+		if alive(int_unit) and int_unit:slot() ~= 14 and self:is_unit_interactable(int_unit) then
+			local inter = int_unit:interaction()
+			local td = inter and inter.tweak_data
+			if td and self:is_baggable_loot_tweak(td) and not self:is_interactable_unit_assigned(int_unit) then
+				local ipos = inter:interact_position()
+				if ipos and mvec3_dis(ipos, origin_pos) < 800 then
+					table.insert(targets, { unit = int_unit, dis = mvec3_dis(ipos, origin_pos) })
+				end
+			end
+		end
+	end
+
+	table.sort(targets, function(a, b) return a.dis < b.dis end)
+
+	local assigned = 0
+	for i = 1, math.min(#free_bots, #targets, 2) do
+		local bot = free_bots[i]
+		local target_unit = targets[i].unit
+		local so = self:get_special_objective(bot, false, nil, nil, target_unit)
+		if so then
+			so.followup_objective = {
+				type = 'follow',
+				scan = true,
+				follow_unit = player_unit
+			}
+			bot:brain():set_objective(so)
+			assigned = assigned + 1
+		end
+	end
+end
+
+Keepers._threat_help_t = Keepers._threat_help_t or {}
+function Keepers:prioritize_threat_for_player(victim_unit)
+	if not Network or not Network:is_server() or not alive(victim_unit) then
+		return
+	end
+	local now = TimerManager:game():time()
+	local ukey = victim_unit:key()
+	if self._threat_help_t[ukey] and now - self._threat_help_t[ukey] < 2.0 then
+		return
+	end
+	self._threat_help_t[ukey] = now
+
+	local gstate = managers.groupai and managers.groupai:state()
+	if not gstate then
+		return
+	end
+
+	local vpos = victim_unit:position()
+	local best_bot, best_dis
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		if alive(bot) and not bot:base().kpr_is_keeper and self:can_change_state(bot) then
+			local obj = bot:brain() and bot:brain():objective()
+			if not obj or obj.type ~= 'revive' then
+				local dis = mvec3_dis(bot:position(), vpos)
+				if dis < 2500 and (not best_dis or dis < best_dis) then
+					best_dis = dis
+					best_bot = bot
+				end
+			end
+		end
+	end
+
+	if alive(best_bot) then
+		local brain = best_bot:brain()
+		local cover_pos = brain:kpr_get_position_around(vpos, 250) or vpos
+		local nav_seg = managers.navigation:get_nav_seg_from_pos(cover_pos, true)
+		local rescue_obj = {
+			type = 'defend_area',
+			pos = cover_pos,
+			nav_seg = nav_seg,
+			attitude = 'engage',
+			stance = 'hos',
+			haste = 'run',
+			scan = true,
+			interrupt_dis = -1,
+			followup_objective = {
+				type = 'follow',
+				scan = true,
+				follow_unit = victim_unit
+			}
+		}
+		brain:set_objective(rescue_obj)
+		DelayedCalls:Add('DelayedModKPR_EndThreatHelp_' .. tostring(best_bot:key()), 3.5, function()
+			if alive(best_bot) and best_bot:brain() and best_bot:brain():objective() == rescue_obj then
+				best_bot:brain():set_objective(rescue_obj.followup_objective)
+			end
+		end)
+	end
+end
+
+function Keepers:schedule_coop_escort_balance()
+	if not Network or not Network:is_server() then
+		return
+	end
+	DelayedCalls:Add('DelayedModKPR_CoopEscortBalance', 4.0, function()
+		Keepers:balance_coop_escort()
+		Keepers:schedule_coop_escort_balance()
+	end)
+end
+
+function Keepers:balance_coop_escort()
+	if not Network or not Network:is_server() then
+		return
+	end
+	local session = managers.network and managers.network:session()
+	local gstate = managers.groupai and managers.groupai:state()
+	if not session or not gstate then
+		return
+	end
+
+	local host_peer = session:local_peer()
+	local host_unit = host_peer and host_peer:unit()
+	if not alive(host_unit) then
+		return
+	end
+
+	local host_bots = {}
+	local all_bots = {}
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		if alive(bot) then
+			table.insert(all_bots, bot)
+			if not bot:base().kpr_is_keeper and self:can_change_state(bot) then
+				local obj = bot:brain() and bot:brain():objective()
+				if obj and obj.type == 'follow' and obj.follow_unit == host_unit and not obj.mkp_route then
+					table.insert(host_bots, bot)
+				end
+			end
+		end
+	end
+
+	if #host_bots < 2 then
+		return
+	end
+
+	for peer_id, peer in pairs(session:peers()) do
+		if peer_id ~= 1 and #host_bots >= 2 then
+			local p_unit = peer and peer:unit()
+			if alive(p_unit) and mvec3_dis(p_unit:position(), host_unit:position()) > 1500 then
+				local has_escort = false
+				for _, bot in ipairs(all_bots) do
+					local obj = bot:brain() and bot:brain():objective()
+					if (obj and obj.follow_unit == p_unit) or mvec3_dis(bot:position(), p_unit:position()) < 1200 then
+						has_escort = true
+						break
+					end
+				end
+				if not has_escort then
+					local bot = table.remove(host_bots)
+					self:send_state(bot, self:get_lua_networking_text(peer_id, bot, 1), false)
+				end
+			end
+		end
+	end
+end
+
 function Keepers:dismiss_revive_assistants(rescued_unit)
 	if type(rescued_unit) == 'userdata' then
 		local restore_special_mode_list = self.rescuers[rescued_unit:key()]
@@ -841,6 +1048,18 @@ function Keepers:process_message(sender, messageType, data)
 				self:cover_reloading_unit(peer_unit)
 			end
 		end
+
+	elseif messageType == 'KPR_BagLoot' then
+		if Network:is_server() then
+			local peer = managers.network and managers.network:session() and managers.network:session():peer(sender)
+			local peer_unit = peer and peer:unit()
+			if alive(peer_unit) then
+				local x, y, z = tostring(data):match('([^,]+),([^,]+),([^,]+)')
+				x, y, z = tonumber(x), tonumber(y), tonumber(z)
+				local pos = (x and y and z) and Vector3(x, y, z) or peer_unit:position()
+				self:help_bag_nearby_loot(peer_unit, pos)
+			end
+		end
 	end
 end
 
@@ -853,6 +1072,7 @@ Hooks:Add('BaseNetworkSessionOnLoadComplete', 'BaseNetworkSessionOnLoadComplete_
 	if id == 1 then
 		Keepers.enabled = true
 		Keepers.clients[1] = true
+		Keepers:schedule_coop_escort_balance()
 	else
 		LuaNetworking:SendToPeers('Keepers?', Keepers.settings.send_my_joker_name and Keepers.settings.my_joker_name or '')
 	end

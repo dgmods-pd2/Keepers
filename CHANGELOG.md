@@ -1,5 +1,12 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.7] - 2026-11-27
+### Adicionado
+- **Bots ajudam a ensacar loot em quantidade (`help_bag_nearby_loot`):** Ao iniciar a interação com pilhas de dinheiro, ouro, joias, armas, cocaína, metanfetamina, artefatos, etc. (excluindo caixas de depósito, fechaduras e drills), até 2 bots livres próximos (até 8m do loot) vão ajudar a ensacar outras pilhas ao redor e depois voltam a seguir o jogador (funciona para Host e Cliente via `KPR_BagLoot`).
+- **Cobertura ao interagir (`lua/playerstandard.lua`):** Interações longas em combate (`timer >= 1.0s`) acionam a cobertura automática de um bot próximo.
+- **Resgate anti-Taser e anti-Cloaker (`prioritize_threat_for_player`):** Quando Host ou Cliente entra em estado `tased` ou `incapacitated`, o bot livre mais próximo corre imediatamente para engajar e eliminar a ameaça.
+- **Auto-escolta balanceada no Co-op (`balance_coop_escort`):** Se um cliente se afastar >15m do Host sem nenhum bot por perto e o Host tiver 2+ bots livres seguindo, um bot passa automaticamente a escoltar o cliente.
+
 ## [239.6] - 2026-11-27
 ### Melhorado
 - **Prioridade Máxima de Revive para Players (`lua/groupaistatebase.lua`):**

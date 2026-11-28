@@ -200,3 +200,35 @@ function PlayerStandard:_start_action_reload(t)
 		end
 	end
 end
+
+local kpr_original_playerstandard_startactioninteract = PlayerStandard._start_action_interact
+function PlayerStandard:_start_action_interact(t, input, timer, interact_object)
+	kpr_original_playerstandard_startactioninteract(self, t, input, timer, interact_object)
+	if not Keepers or not Keepers.enabled or not alive(interact_object) then
+		return
+	end
+	local inter = interact_object:interaction()
+	local td = inter and inter.tweak_data
+	if td and Keepers.is_baggable_loot_tweak and Keepers:is_baggable_loot_tweak(td) then
+		local ipos = inter:interact_position() or interact_object:position()
+		if Network and Network:is_server() then
+			Keepers:help_bag_nearby_loot(self._unit, ipos)
+		elseif LuaNetworking and LuaNetworking.SendToPeer and ipos then
+			LuaNetworking:SendToPeer(1, 'KPR_BagLoot', string.format('%.1f,%.1f,%.1f', ipos.x, ipos.y, ipos.z))
+		end
+	elseif timer and timer >= 1.0 then
+		if Network and Network:is_server() then
+			Keepers:cover_reloading_unit(self._unit)
+		elseif LuaNetworking and LuaNetworking.SendToPeer then
+			LuaNetworking:SendToPeer(1, 'KPR_ReloadCover', '')
+		end
+	end
+end
+
+local kpr_original_playerstandard_exit = PlayerStandard.exit
+function PlayerStandard:exit(state_data, new_state_name)
+	kpr_original_playerstandard_exit(self, state_data, new_state_name)
+	if Network and Network:is_server() and (new_state_name == 'tased' or new_state_name == 'incapacitated') and Keepers and Keepers.prioritize_threat_for_player then
+		Keepers:prioritize_threat_for_player(self._unit)
+	end
+end

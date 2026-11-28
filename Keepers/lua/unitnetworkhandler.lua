@@ -38,4 +38,12 @@ if Network:is_client() then
 
 		kpr_original_unitnetworkhandler_syncteammateprogress(self, type_index, enabled, tweak_data_id, timer, success, sender)
 	end
+else
+	local kpr_original_unitnetworkhandler_syncplayermovementstate = UnitNetworkHandler.sync_player_movement_state
+	function UnitNetworkHandler:sync_player_movement_state(unit, state, down_time, unit_id_str, sender)
+		kpr_original_unitnetworkhandler_syncplayermovementstate(self, unit, state, down_time, unit_id_str, sender)
+		if (state == 'tased' or state == 'incapacitated') and alive(unit) and Keepers and Keepers.prioritize_threat_for_player then
+			Keepers:prioritize_threat_for_player(unit)
+		end
+	end
 end
