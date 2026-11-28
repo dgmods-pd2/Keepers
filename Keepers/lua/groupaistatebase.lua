@@ -187,7 +187,12 @@ if Network:is_server() then
 					return
 				end
 				local p_dmg = patient:character_damage()
-				if not p_dmg or (not p_dmg:need_revive() and not p_dmg:arrested()) then
+				local p_mov = patient:movement()
+				local p_state = p_mov and p_mov.current_state_name and p_mov:current_state_name()
+				local needs_help = (p_dmg and ((p_dmg.need_revive and p_dmg:need_revive()) or (p_dmg.arrested and p_dmg:arrested())))
+					or (p_mov and p_mov.need_revive and p_mov:need_revive())
+					or (p_state == 'bleed_out' or p_state == 'fatal' or p_state == 'arrested' or p_state == 'incapacitated')
+				if not needs_help then
 					return
 				end
 				for _, record in pairs(gstate:all_AI_criminals()) do
@@ -206,7 +211,8 @@ if Network:is_server() then
 						local cd = b:character_damage()
 						local b_obj = b:brain() and b:brain():objective()
 						local already_reviving = b_obj and b_obj.type == 'revive'
-						if not already_reviving and (not cd or (not cd:need_revive() and not cd:arrested() and not cd:dead())) then
+						local is_bot_down = cd and ((cd.need_revive and cd:need_revive()) or (cd.arrested and cd:arrested()) or (cd.dead and cd:dead()))
+						if not already_reviving and not is_bot_down then
 							local dis = mvector3.distance(b:position(), p_pos)
 							if not best_dis or dis < best_dis then
 								best_dis = dis

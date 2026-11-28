@@ -1,5 +1,9 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.8] - 2026-11-27
+### Corrigido
+- **Crash ao tentar reviver cliente (`lua/groupaistatebase.lua:190`):** `HuskPlayerDamage` (jogadores clientes) não possui o método `:need_revive()`. Adicionada checagem segura (`p_dmg.need_revive and ...` + fallback via `patient:movement():need_revive()` e `current_state_name()`).
+
 ## [239.7] - 2026-11-27
 ### Adicionado
 - **Bots ajudam a ensacar loot em quantidade (`help_bag_nearby_loot`):** Ao iniciar a interação com pilhas de dinheiro, ouro, joias, armas, cocaína, metanfetamina, artefatos, etc. (excluindo caixas de depósito, fechaduras e drills), até 2 bots livres próximos (até 8m do loot) vão ajudar a ensacar outras pilhas ao redor e depois voltam a seguir o jogador (funciona para Host e Cliente via `KPR_BagLoot`).
