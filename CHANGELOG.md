@@ -1,5 +1,9 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.14] - 2026-11-28
+### Corrigido
+- **Crash `attempt to index local 'focus_enemy' (a nil value)` em `coplogicattack.lua:200` (`lua/coplogicattack.lua`):** Em vez de zerar `data.attention_obj` dentro de `_update_cover`, agora retorna com segurança quando `attention_obj` é `nil` ou tem unidade morta, e em `CopLogicAttack.update` transiciona o bot/inimigo para `'idle'` antes da linha 200.
+
 ## [239.13] - 2026-11-28
 ### Corrigido
 - **Access violation (`0x78`) em `CopLogicAttack._update_cover` (`lua/coplogicattack.lua:55`):** Limpa `data.attention_obj` se `attention_obj.unit` foi destruído (ex.: quando um cliente cai/desconecta da partida) antes de chamar a função original do jogo, evitando crash no Host.

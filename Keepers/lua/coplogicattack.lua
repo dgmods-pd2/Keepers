@@ -55,12 +55,22 @@ function CopLogicAttack._update_cover(data)
 	if not alive(data.unit) then
 		return
 	end
-	if data.attention_obj and data.attention_obj.unit and not alive(data.attention_obj.unit) then
-		data.attention_obj = nil
-	end
-	if data.attention_obj and not data.attention_obj.nav_tracker then
-		data.attention_obj = nil
+	if not data.attention_obj or (data.attention_obj.unit and not alive(data.attention_obj.unit)) or not data.attention_obj.nav_tracker then
+		return
 	end
 
 	kpr_original_coplogicattack_updatecover(data)
+end
+
+local kpr_original_coplogicattack_update = CopLogicAttack.update
+function CopLogicAttack.update(data)
+	if not alive(data.unit) then
+		return
+	end
+	if not data.attention_obj or (data.attention_obj.unit and not alive(data.attention_obj.unit)) then
+		data.attention_obj = nil
+		CopLogicBase._exit(data.unit, 'idle')
+		return
+	end
+	return kpr_original_coplogicattack_update(data)
 end
