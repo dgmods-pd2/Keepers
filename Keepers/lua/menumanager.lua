@@ -266,15 +266,27 @@ function Keepers:get_revive_assistants(player_unit)
 	local result = {}
 	local seen = {}
 
+	local function is_already_rescuer(u)
+		for _, tbl in pairs(self.rescuers) do
+			if tbl[u] then
+				return true
+			end
+		end
+		return false
+	end
+
 	local pos = player_unit:position()
 	local peer = managers.network:session():peer_by_unit(player_unit)
 	for _, list in ipairs({self:get_stopped_AI_criminals(), peer and self:get_minions_by_peer(peer:id()) or {}}) do
 		for _, unit in pairs(list) do
-			if alive(unit) and unit:base().kpr_keep_position then
-				local pos2 = unit:position()
-				if math.abs(pos.z - pos2.z) < 200 and mvec3_dis(pos, pos2) < 2000 then
-					seen[unit:key()] = true
-					table.insert(result, unit)
+			if alive(unit) and unit:base().kpr_keep_position and self:can_change_state(unit) and not is_already_rescuer(unit) then
+				local obj = unit:brain() and unit:brain():objective()
+				if not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and not obj.mkp_route and not obj.mkp_bag) then
+					local pos2 = unit:position()
+					if math.abs(pos.z - pos2.z) < 200 and mvec3_dis(pos, pos2) < 2000 then
+						seen[unit:key()] = true
+						table.insert(result, unit)
+					end
 				end
 			end
 		end
@@ -282,9 +294,9 @@ function Keepers:get_revive_assistants(player_unit)
 
 	for _, record in pairs(managers.groupai:state():all_AI_criminals() or {}) do
 		local unit = record and record.unit
-		if alive(unit) and not seen[unit:key()] and self:can_change_state(unit) then
+		if alive(unit) and not seen[unit:key()] and self:can_change_state(unit) and not is_already_rescuer(unit) then
 			local obj = unit:brain() and unit:brain():objective()
-			if not obj or obj.type ~= 'revive' then
+			if not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and not obj.mkp_route and not obj.mkp_bag) then
 				local pos2 = unit:position()
 				if math.abs(pos.z - pos2.z) < 250 and mvec3_dis(pos, pos2) < 2000 then
 					seen[unit:key()] = true
@@ -337,31 +349,36 @@ function Keepers:cover_reloading_unit(reloader_unit)
 	if self._reload_cover_t[ukey] and now - self._reload_cover_t[ukey] < 2.5 then
 		return
 	end
-	self._reload_cover_t[ukey] = now
 
 	local rpos = reloader_unit:position()
 	local best_bot, best_dis
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
 		if alive(bot) and bot ~= reloader_unit and not bot:base().kpr_is_keeper and self:can_change_state(bot) then
-			local obj = bot:brain() and bot:brain():objective()
-			if not obj or (obj.type ~= 'revive' and not obj.mkp_route) then
-				local dis = mvec3_dis(bot:position(), rpos)
-				if dis < 1500 and (not best_dis or dis < best_dis) then
-					best_dis = dis
-					best_bot = bot
+			local bkey = bot:key()
+			if not (self._reload_cover_t[bkey] and now - self._reload_cover_t[bkey] < 2.5) then
+				local obj = bot:brain() and bot:brain():objective()
+				if not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help) then
+					local dis = mvec3_dis(bot:position(), rpos)
+					if dis < 1500 and (not best_dis or dis < best_dis) then
+						best_dis = dis
+						best_bot = bot
+					end
 				end
 			end
 		end
 	end
 
 	if alive(best_bot) and best_dis and best_dis > 350 then
+		self._reload_cover_t[ukey] = now
+		self._reload_cover_t[best_bot:key()] = now
 		local brain = best_bot:brain()
 		local cur_obj = brain:objective()
 		local cover_pos = brain:kpr_get_position_around(rpos, 250) or rpos
 		local nav_seg = managers.navigation:get_nav_seg_from_pos(cover_pos, true)
 		local cover_obj = {
 			type = 'defend_area',
+			kpr_reload_cover = true,
 			pos = cover_pos,
 			nav_seg = nav_seg,
 			attitude = 'engage',
@@ -369,7 +386,7 @@ function Keepers:cover_reloading_unit(reloader_unit)
 			haste = 'run',
 			scan = true,
 			interrupt_dis = 300,
-			followup_objective = cur_obj or {
+			followup_objective = (cur_obj and cur_obj.type == 'follow') and cur_obj or {
 				type = 'follow',
 				scan = true,
 				follow_unit = reloader_unit
@@ -407,7 +424,7 @@ function Keepers:help_bag_nearby_loot(player_unit, origin_pos)
 	self._bag_loot_t[ukey] = now
 
 	local gstate = managers.groupai and managers.groupai:state()
-	if not gstate then
+	if not gstate or gstate:whisper_mode() or self:any_player_needs_revive() then
 		return
 	end
 	origin_pos = origin_pos or player_unit:position()
@@ -419,7 +436,7 @@ function Keepers:help_bag_nearby_loot(player_unit, origin_pos)
 			local mov = bot:movement()
 			local obj = bot:brain() and bot:brain():objective()
 			local carrying = mov and mov.carrying_bag and mov:carrying_bag()
-			if not carrying and (not obj or (obj.type ~= 'revive' and not obj.mkp_route and obj.type ~= 'act')) then
+			if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help)) then
 				if mvec3_dis(bot:position(), origin_pos) < 1800 then
 					table.insert(free_bots, bot)
 				end
@@ -453,11 +470,19 @@ function Keepers:help_bag_nearby_loot(player_unit, origin_pos)
 		local target_unit = targets[i].unit
 		local so = self:get_special_objective(bot, false, nil, nil, target_unit)
 		if so then
-			so.followup_objective = {
-				type = 'follow',
-				scan = true,
-				follow_unit = player_unit
-			}
+			local peer = managers.network and managers.network:session() and managers.network:session():peer_by_unit(player_unit)
+			so.kpr_ordered_by_peer_id = peer and peer:id() or 1
+			local tail = so
+			while tail.followup_objective do
+				tail = tail.followup_objective
+			end
+			if tail.type ~= 'follow' then
+				tail.followup_objective = {
+					type = 'follow',
+					scan = true,
+					follow_unit = player_unit
+				}
+			end
 			bot:brain():set_objective(so)
 			assigned = assigned + 1
 		end
@@ -480,7 +505,7 @@ function Keepers:prioritize_threat_for_player(victim_unit)
 	self._threat_help_t[ukey] = now
 
 	local gstate = managers.groupai and managers.groupai:state()
-	if not gstate then
+	if not gstate or gstate:whisper_mode() or self:any_player_needs_revive() then
 		return
 	end
 
@@ -490,7 +515,7 @@ function Keepers:prioritize_threat_for_player(victim_unit)
 		local bot = record and record.unit
 		if alive(bot) and not bot:base().kpr_is_keeper and self:can_change_state(bot) then
 			local obj = bot:brain() and bot:brain():objective()
-			if not obj or obj.type ~= 'revive' then
+			if not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help) then
 				local dis = mvec3_dis(bot:position(), vpos)
 				if dis < 2500 and (not best_dis or dis < best_dis) then
 					best_dis = dis
@@ -502,18 +527,20 @@ function Keepers:prioritize_threat_for_player(victim_unit)
 
 	if alive(best_bot) then
 		local brain = best_bot:brain()
+		local cur_obj = brain:objective()
 		local cover_pos = brain:kpr_get_position_around(vpos, 250) or vpos
 		local nav_seg = managers.navigation:get_nav_seg_from_pos(cover_pos, true)
 		local rescue_obj = {
 			type = 'defend_area',
+			kpr_threat_help = true,
 			pos = cover_pos,
 			nav_seg = nav_seg,
 			attitude = 'engage',
 			stance = 'hos',
 			haste = 'run',
 			scan = true,
-			interrupt_dis = -1,
-			followup_objective = {
+			interrupt_dis = 0,
+			followup_objective = (cur_obj and cur_obj.type == 'follow') and cur_obj or {
 				type = 'follow',
 				scan = true,
 				follow_unit = victim_unit
@@ -544,7 +571,10 @@ function Keepers:balance_coop_escort()
 	end
 	local session = managers.network and managers.network:session()
 	local gstate = managers.groupai and managers.groupai:state()
-	if not session or not gstate then
+	if not session or not gstate or gstate:whisper_mode() or self:any_player_needs_revive() then
+		return
+	end
+	if Utils and Utils.IsInHeist and not Utils:IsInHeist() then
 		return
 	end
 
@@ -600,10 +630,13 @@ function Keepers:dismiss_revive_assistants(rescued_unit)
 		if restore_special_mode_list then
 			self.rescuers[rescued_unit:key()] = nil
 			for unit, params in pairs(restore_special_mode_list) do
-				if self:can_change_state(unit) then
-					local mode = params.mode or 1
-					local is_keeper = mode ~= 1
-					self:set_state(self:get_lua_networking_text(params.following_peer_id or 1, unit, mode), is_keeper, params.keep_position)
+				if alive(unit) then
+					local cur_obj = unit:brain() and unit:brain():objective()
+					if (not cur_obj or cur_obj.type ~= 'revive') and self:can_change_state(unit) then
+						local mode = params.mode or 1
+						local is_keeper = mode ~= 1
+						self:send_state(unit, self:get_lua_networking_text(params.following_peer_id or 1, unit, mode), is_keeper, params.keep_position)
+					end
 				end
 			end
 		end
@@ -960,7 +993,7 @@ function Keepers:set_state(unit_text_ref, is_keeper, forced_position, icon_overr
 	end
 
 	local current_mode = u_base.kpr_mode or 1
-	local changed = previous_kpr_mode ~= current_mode or previous_kpr_is_keeper ~= u_base.kpr_is_keeper
+	local changed = previous_kpr_mode ~= current_mode or previous_kpr_is_keeper ~= u_base.kpr_is_keeper or previous_following_peer_id ~= u_base.kpr_following_peer_id
 	return changed
 end
 
@@ -1277,11 +1310,7 @@ function Keepers:get_covered_interactable_units(refresh)
 end
 
 function Keepers:is_interactable_unit_assigned(interactive_unit, instigator)
-	if not alive(instigator) then
-		return false
-	end
-
-	local instigator_key = instigator:key()
+	local instigator_key = alive(instigator) and instigator:key()
 	local interactive_unit_key = interactive_unit:key()
 	for ukey, record in pairs(managers.groupai:state()._ai_criminals) do
 		local unit = record.unit

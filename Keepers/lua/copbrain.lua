@@ -165,7 +165,7 @@ function CopBrain:set_objective(new_objective, params)
 					while obj.followup_objective do
 						obj = obj.followup_objective
 					end
-					obj.followup_objective = Keepers:get_stay_objective(self._unit)
+					obj.followup_objective = Keepers:make_restore_keeper_state_objective(self._unit)
 
 					local params
 					if old_objective and old_objective.kpr_icon == Keepers.icons.assist then
@@ -189,6 +189,7 @@ function CopBrain:set_objective(new_objective, params)
 					end
 					data.kpr_is_keeper = false
 					data.kpr_keep_position = nil
+					data.kpr_mode = 1
 				end
 
 			elseif new_objective.kpr_recruit_keepers_around_pos and data.kpr_is_keeper then

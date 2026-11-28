@@ -1,5 +1,14 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.12] - 2026-11-28
+### Corrigido
+- **Conflito fatal `interrupt_dis = -1` com Restoration Mod (`lua/groupaistatebase.lua`, `lua/menumanager.lua`):** Alterado para `interrupt_dis = 0` em `revive` e `prioritize_threat_for_player` (no Restoration Mod, `-1` fazia `CopLogicBase.is_obstructed` falhar o objetivo instantaneamente ao detectar qualquer inimigo).
+- **Estado de Keeper após revive (`lua/copbrain.lua`, `lua/coplogicattack.lua`, `lua/menumanager.lua`):**
+  - `CopBrain:set_objective` agora usa `make_restore_keeper_state_objective` e reseta `data.kpr_mode = 1`.
+  - `CopLogicAttack._update_cover` checa `data.kpr_is_keeper`.
+  - `get_revive_assistants` e `dismiss_revive_assistants` ignoram bots em `revive`/`act`/`mkp_route` ou já em `rescuers`, e usam `send_state`.
+- **Proteções contra sequestro de rotas/objetivos (`lua/menumanager.lua`):** `cover_reloading_unit`, `prioritize_threat_for_player` e `help_bag_nearby_loot` agora preservam bots em `mkp_route`/`mkp_bag`/`act`/`free`, sincronizam `kpr_following_peer_id` em `set_state` e limitam `balance_coop_escort` ao estado *loud* em heist sem players caídos.
+
 ## [239.11] - 2026-11-28
 ### Corrigido
 - **Eliminada race condition no revive (`lua/groupaistatebase.lua`, `lua/copbrain.lua`, `lua/menumanager.lua`):**

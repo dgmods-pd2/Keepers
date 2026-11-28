@@ -179,7 +179,7 @@ if Network:is_server() then
 			objective_data.search_dis_sq = nil
 			objective_data.base_chance = 1
 			objective_data.chance_inc = 0
-			obj.interrupt_dis = -1
+			obj.interrupt_dis = 0
 			obj.interrupt_health = 0
 			obj.haste = 'run'
 		end

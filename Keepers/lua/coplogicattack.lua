@@ -21,7 +21,7 @@ end
 
 local kpr_original_coplogicattack_updatecover = CopLogicAttack._update_cover
 function CopLogicAttack._update_cover(data)
-	if data.kpr_mode == 3 or data.kpr_mode == 4 then
+	if data.kpr_is_keeper and (data.kpr_mode == 3 or data.kpr_mode == 4) then
 		local attention_obj = data.attention_obj
 		if attention_obj and attention_obj.nav_tracker and attention_obj.reaction >= AIAttentionObject.REACT_COMBAT then
 			local my_data = data.internal_data
