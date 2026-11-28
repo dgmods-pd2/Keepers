@@ -1,5 +1,11 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.10] - 2026-11-28
+### Corrigido
+- **Bots marcados em posição fixa agora largam a posição para reviver (`lua/groupaistatebase.lua`):**
+  - Limpa `kpr_is_keeper`, `kpr_keep_position` e `kpr_anchor_position` antes de despachar o bot mais próximo para `revive` (salvando o estado anterior em `Keepers.rescuers` para restaurar após o resgate).
+  - Loop defensivo de `1.0s` enquanto o jogador estiver caído (`needs_help`): se o bot perder o objetivo `revive` ou nenhum bot estiver indo, re-despacha automaticamente o bot livre mais próximo.
+
 ## [239.9] - 2026-11-28
 ### Corrigido
 - **Access violation (`0x0000000000000000`) em `get_special_mode_values` (`lua/menumanager.lua:620`):** `mvector3.copy(u_base.kpr_keep_position)` recebia `nil` quando um bot livre (que estava apenas seguindo, sem `kpr_keep_position`) era recrutado como assistente de cobertura no revive. Adicionado guard `u_base.kpr_keep_position and mvector3.copy(...) or nil` e restauração correta do modo `follow` em `dismiss_revive_assistants`.

@@ -180,10 +180,9 @@ if Network:is_server() then
 			obj.interrupt_health = 0
 			obj.haste = 'run'
 
-			DelayedCalls:Add('DelayedModKPR_ForceRevive_' .. tostring(id), 0.35, function()
+			local function ensure_revive_bot()
 				local gstate = managers.groupai and managers.groupai:state()
-				local so = gstate and gstate._special_objectives and gstate._special_objectives[id]
-				if not so or not alive(patient) then
+				if not gstate or not alive(patient) then
 					return
 				end
 				local p_dmg = patient:character_damage()
@@ -195,47 +194,78 @@ if Network:is_server() then
 				if not needs_help then
 					return
 				end
+
+				local so = gstate._special_objectives and gstate._special_objectives[id]
+				local already_has_rescuer = false
 				for _, record in pairs(gstate:all_AI_criminals()) do
 					local b = record and record.unit
 					local b_obj = alive(b) and b:brain() and b:brain():objective()
 					if b_obj and b_obj.type == 'revive' and b_obj.follow_unit == patient then
-						return
+						already_has_rescuer = true
+						break
 					end
 				end
 
-				local best_bot, best_dis
-				local p_pos = patient:position()
-				for _, record in pairs(gstate:all_AI_criminals()) do
-					local b = record and record.unit
-					if alive(b) then
-						local cd = b:character_damage()
-						local b_obj = b:brain() and b:brain():objective()
-						local already_reviving = b_obj and b_obj.type == 'revive'
-						local is_bot_down = cd and ((cd.need_revive and cd:need_revive()) or (cd.arrested and cd:arrested()) or (cd.dead and cd:dead()))
-						if not already_reviving and not is_bot_down then
-							local dis = mvector3.distance(b:position(), p_pos)
-							if not best_dis or dis < best_dis then
-								best_dis = dis
-								best_bot = b
+				if not already_has_rescuer and so and so.data and so.data.objective then
+					local best_bot, best_dis
+					local p_pos = patient:position()
+					for _, record in pairs(gstate:all_AI_criminals()) do
+						local b = record and record.unit
+						if alive(b) then
+							local cd = b:character_damage()
+							local b_obj = b:brain() and b:brain():objective()
+							local already_reviving = b_obj and b_obj.type == 'revive'
+							local is_bot_down = cd and ((cd.need_revive and cd:need_revive()) or (cd.arrested and cd:arrested()) or (cd.dead and cd:dead()))
+							if not already_reviving and not is_bot_down then
+								local dis = mvector3.distance(b:position(), p_pos)
+								if not best_dis or dis < best_dis then
+									best_dis = dis
+									best_bot = b
+								end
 							end
+						end
+					end
+
+					if alive(best_bot) then
+						local ub = best_bot:base()
+						local brain = best_bot:brain()
+						if ub and ub.kpr_is_keeper then
+							local p_key = patient:key()
+							Keepers.rescuers[p_key] = Keepers.rescuers[p_key] or {}
+							if not Keepers.rescuers[p_key][best_bot] then
+								Keepers.rescuers[p_key][best_bot] = Keepers:get_special_mode_values(best_bot)
+							end
+							ub.kpr_is_keeper = false
+							ub.kpr_keep_position = nil
+							ub.kpr_anchor_position = nil
+							ub.kpr_mode = 1
+							if brain and brain._logic_data then
+								brain._logic_data.kpr_is_keeper = false
+								brain._logic_data.kpr_keep_position = nil
+							end
+						end
+
+						local obj_copy = gstate.clone_objective(so.data.objective)
+						obj_copy.interrupt_dis = -1
+						obj_copy.interrupt_health = 0
+						obj_copy.haste = 'run'
+						brain:set_objective(obj_copy)
+						if so.data.admin_clbk then
+							so.data.admin_clbk(best_bot)
+						end
+						if so.non_repeatable then
+							so.administered[best_bot:key()] = true
+						end
+						if so.remaining_usage == 1 then
+							gstate:remove_special_objective(id)
 						end
 					end
 				end
 
-				if alive(best_bot) then
-					local obj_copy = gstate.clone_objective(so.data.objective)
-					best_bot:brain():set_objective(obj_copy)
-					if so.data.admin_clbk then
-						so.data.admin_clbk(best_bot)
-					end
-					if so.non_repeatable then
-						so.administered[best_bot:key()] = true
-					end
-					if so.remaining_usage == 1 then
-						gstate:remove_special_objective(id)
-					end
-				end
-			end)
+				DelayedCalls:Add('DelayedModKPR_ForceRevive_' .. tostring(id), 1.0, ensure_revive_bot)
+			end
+
+			DelayedCalls:Add('DelayedModKPR_ForceRevive_' .. tostring(id), 0.35, ensure_revive_bot)
 		end
 
 		return kpr_original_groupaistatebase_addspecialobjective(self, id, objective_data)
