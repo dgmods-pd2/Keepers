@@ -1,5 +1,9 @@
 # Changelog — Keepers [DG Fork]
 
+## [239.13] - 2026-11-28
+### Corrigido
+- **Access violation (`0x78`) em `CopLogicAttack._update_cover` (`lua/coplogicattack.lua:55`):** Limpa `data.attention_obj` se `attention_obj.unit` foi destruído (ex.: quando um cliente cai/desconecta da partida) antes de chamar a função original do jogo, evitando crash no Host.
+
 ## [239.12] - 2026-11-28
 ### Corrigido
 - **Conflito fatal `interrupt_dis = -1` com Restoration Mod (`lua/groupaistatebase.lua`, `lua/menumanager.lua`):** Alterado para `interrupt_dis = 0` em `revive` e `prioritize_threat_for_player` (no Restoration Mod, `-1` fazia `CopLogicBase.is_obstructed` falhar o objetivo instantaneamente ao detectar qualquer inimigo).

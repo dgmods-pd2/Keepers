@@ -52,5 +52,15 @@ function CopLogicAttack._update_cover(data)
 		end
 	end
 
+	if not alive(data.unit) then
+		return
+	end
+	if data.attention_obj and data.attention_obj.unit and not alive(data.attention_obj.unit) then
+		data.attention_obj = nil
+	end
+	if data.attention_obj and not data.attention_obj.nav_tracker then
+		data.attention_obj = nil
+	end
+
 	kpr_original_coplogicattack_updatecover(data)
 end
