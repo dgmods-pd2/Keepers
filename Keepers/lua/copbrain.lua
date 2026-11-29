@@ -160,7 +160,8 @@ function CopBrain:set_objective(new_objective, params)
 					end
 				end
 
-				if data.kpr_keep_position then
+				local ub = self._unit:base()
+				if data.kpr_keep_position or data.kpr_is_keeper or (ub and ub.kpr_is_keeper) then
 					local obj = new_objective
 					while obj.followup_objective do
 						obj = obj.followup_objective
@@ -180,7 +181,6 @@ function CopBrain:set_objective(new_objective, params)
 						params = Keepers:get_special_mode_values(self._unit)
 					end
 					restore_special_mode_list[self._unit] = params
-					local ub = self._unit:base()
 					if ub then
 						ub.kpr_is_keeper = false
 						ub.kpr_keep_position = nil

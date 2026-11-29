@@ -174,7 +174,7 @@ if Network:is_server() then
 	function GroupAIStateBase:add_special_objective(id, objective_data)
 		local obj = objective_data and objective_data.objective
 		local patient = obj and obj.type == 'revive' and obj.follow_unit
-		if alive(patient) and managers.network and managers.network:session() and managers.network:session():peer_by_unit(patient) then
+		if alive(patient) then
 			objective_data.interval = 0.25
 			objective_data.search_dis_sq = nil
 			objective_data.base_chance = 1
