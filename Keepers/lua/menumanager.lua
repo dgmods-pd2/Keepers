@@ -2061,6 +2061,11 @@ function Keepers:on_completed_SO(objective)
 		if interaction and interaction:active() and not interaction:disabled() then
 			interaction:interact(bot_unit)
 			objective.interactive_unit = nil
+		elseif objective.mkp_route or objective.mkp_bag then
+			objective.followup_objective = nil
+			bot_unit:brain():set_objective(nil)
+			self:finalize_SO(objective, false)
+			return
 		end
 
 		local followup_objective = objective.followup_objective
