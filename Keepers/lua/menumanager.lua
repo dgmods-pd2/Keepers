@@ -625,6 +625,91 @@ function Keepers:prioritize_threat_for_player(victim_unit)
 	end
 end
 
+function Keepers:focus_marked_enemy(enemy_unit)
+	if not Network or not Network:is_server() or not alive(enemy_unit) then
+		return
+	end
+	local dmg = enemy_unit:character_damage()
+	if not dmg or (dmg.dead and dmg:dead()) then
+		return
+	end
+	local gstate = managers.groupai and managers.groupai:state()
+	if not gstate or gstate:whisper_mode() then
+		return
+	end
+
+	local vis_mask = managers.slot and managers.slot:get_mask('AI_visibility')
+	local e_mov = enemy_unit:movement()
+	if not e_mov or not vis_mask then
+		return
+	end
+
+	local focused_bots = {}
+	local e_head = e_mov:m_head_pos()
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		if alive(bot) and self:can_change_state(bot) then
+			local obj = bot:brain() and bot:brain():objective()
+			if not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free') then
+				local b_head = bot:movement() and bot:movement():m_head_pos()
+				if b_head and not World:raycast('ray', b_head, e_head, 'slot_mask', vis_mask, 'report') then
+					table.insert(focused_bots, bot)
+				end
+			end
+		end
+	end
+
+	if #focused_bots == 0 then
+		return
+	end
+
+	local function apply_focus()
+		if not alive(enemy_unit) or (enemy_unit:character_damage() and enemy_unit:character_damage():dead()) then
+			return false
+		end
+		local t = TimerManager:game():time()
+		local head_pos = enemy_unit:movement():m_head_pos()
+		local tracker = enemy_unit:movement():nav_tracker()
+		local any_active = false
+		for _, bot in ipairs(focused_bots) do
+			if alive(bot) and self:can_change_state(bot) then
+				local brain = bot:brain()
+				local data = brain and brain._logic_data
+				if data and not World:raycast('ray', bot:movement():m_head_pos(), head_pos, 'slot_mask', vis_mask, 'report') then
+					any_active = true
+					pcall(function()
+						local ekey = enemy_unit:key()
+						local att_data = data.detected_attention_objects[ekey] or CopLogicBase._create_detected_attention_object_data(t, bot, ekey, enemy_unit, head_pos, tracker)
+						if att_data then
+							att_data.verified = true
+							att_data.verified_t = t
+							att_data.reaction = AIAttentionObject.REACT_SHOOT
+							data.detected_attention_objects[ekey] = att_data
+							CopLogicBase._set_attention_obj(data, att_data, AIAttentionObject.REACT_SHOOT)
+						end
+					end)
+				end
+			end
+		end
+		return any_active
+	end
+
+	apply_focus()
+
+	local ticks = 0
+	local ekey_str = tostring(enemy_unit:key())
+	local function maintain_focus()
+		ticks = ticks + 1
+		if ticks > 16 then
+			return
+		end
+		if apply_focus() then
+			DelayedCalls:Add('DelayedModKPR_MarkFocus_' .. ekey_str, 0.25, maintain_focus)
+		end
+	end
+	DelayedCalls:Add('DelayedModKPR_MarkFocus_' .. ekey_str, 0.25, maintain_focus)
+end
+
 function Keepers:schedule_coop_escort_balance()
 	if not Network or not Network:is_server() then
 		return

@@ -22,6 +22,14 @@ function UnitNetworkHandler:hostage_trade(unit, enable, trade_success, ...)
 	kpr_original_unitnetworkhandler_hostagetrade(self, unit, enable, trade_success, ...)
 end
 
+local kpr_original_unitnetworkhandler_markenemy = UnitNetworkHandler.mark_enemy
+function UnitNetworkHandler:mark_enemy(unit, ...)
+	kpr_original_unitnetworkhandler_markenemy(self, unit, ...)
+	if Network and Network:is_server() and alive(unit) and Keepers and Keepers.focus_marked_enemy then
+		Keepers:focus_marked_enemy(unit)
+	end
+end
+
 if Network:is_client() then
 	local kpr_original_unitnetworkhandler_syncteammateprogress = UnitNetworkHandler.sync_teammate_progress
 	function UnitNetworkHandler:sync_teammate_progress(type_index, enabled, tweak_data_id, timer, success, sender)

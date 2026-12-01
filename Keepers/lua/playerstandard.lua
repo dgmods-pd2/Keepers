@@ -175,7 +175,13 @@ function PlayerStandard:_get_intimidation_action(prime_target, char_table, amoun
 		end
 	end
 
-	return kpr_original_playerstandard_getintimidationaction(self, prime_target, char_table, amount, primary_only, detect_only, secondary)
+	local voice_type, plural, new_target = kpr_original_playerstandard_getintimidationaction(self, prime_target, char_table, amount, primary_only, detect_only, secondary)
+	if not detect_only and voice_type == 'mark_cop' and prime_target and alive(prime_target.unit) then
+		if Network and Network:is_server() and Keepers and Keepers.focus_marked_enemy then
+			Keepers:focus_marked_enemy(prime_target.unit)
+		end
+	end
+	return voice_type, plural, new_target
 end
 
 local kpr_original_playerstandard_getunitintimidationaction = PlayerStandard._get_unit_intimidation_action
