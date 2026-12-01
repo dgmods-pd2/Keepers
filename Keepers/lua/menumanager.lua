@@ -354,13 +354,15 @@ function Keepers:cover_reloading_unit(reloader_unit)
 	local best_bot, best_dis
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
-		if alive(bot) and bot ~= reloader_unit and not bot:base().kpr_is_keeper and self:can_change_state(bot) then
+		if alive(bot) and bot ~= reloader_unit and self:can_change_state(bot) then
 			local bkey = bot:key()
 			if not (self._reload_cover_t[bkey] and now - self._reload_cover_t[bkey] < 2.5) then
 				local obj = bot:brain() and bot:brain():objective()
 				if not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help) then
+					local is_keeper = bot:base().kpr_is_keeper
+					local max_dis = is_keeper and 700 or 900
 					local dis = mvec3_dis(bot:position(), rpos)
-					if dis < 1500 and (not best_dis or dis < best_dis) then
+					if dis < max_dis and (not best_dis or dis < best_dis) then
 						best_dis = dis
 						best_bot = bot
 					end
@@ -374,14 +376,24 @@ function Keepers:cover_reloading_unit(reloader_unit)
 		self._reload_cover_t[best_bot:key()] = now
 		local brain = best_bot:brain()
 		local cur_obj = brain:objective()
+		local ub = best_bot:base()
+		local saved_keeper
+		if ub and ub.kpr_is_keeper and ub.kpr_keep_position and (ub.kpr_mode or 1) ~= 1 then
+			saved_keeper = self:make_restore_keeper_state_objective(best_bot)
+			if saved_keeper and saved_keeper.kpr_keep_position then
+				saved_keeper.kpr_keep_position = mvec3_cpy(saved_keeper.kpr_keep_position)
+			end
+			self:send_state(best_bot, self:get_lua_networking_text(ub.kpr_following_peer_id or 1, best_bot, 1), false)
+		end
+
 		local cover_pos = brain:kpr_get_position_around(rpos, 220) or rpos
 		local nav_seg = managers.navigation:get_nav_seg_from_pos(cover_pos, true)
 		local is_player_reloader = managers.network and managers.network:session() and managers.network:session():peer_by_unit(reloader_unit) ~= nil
-		local fallback_obj = (cur_obj and cur_obj.type == 'follow') and cur_obj or (is_player_reloader and {
+		local fallback_obj = saved_keeper or ((cur_obj and cur_obj.type == 'follow') and cur_obj or (is_player_reloader and {
 			type = 'follow',
 			scan = true,
 			follow_unit = reloader_unit
-		} or nil)
+		} or nil))
 		local cover_obj = {
 			type = 'defend_area',
 			kpr_reload_cover = true,
