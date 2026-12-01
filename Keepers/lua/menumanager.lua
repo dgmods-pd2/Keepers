@@ -536,18 +536,19 @@ function Keepers:on_hostage_control_toggled(enabled)
 	if not alive(player_unit) then
 		return
 	end
-	local state_name = player_unit:movement() and player_unit:movement():current_state_name()
-	if state_name == 'mask_off' or state_name == 'clean' or state_name == 'civilian' then
-		return
-	end
 
 	local peer_id = managers.network and managers.network:session() and managers.network:session():local_peer():id() or 1
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
 		if alive(bot) and self:can_change_state(bot) then
 			bot:base().kpr_awaken = 2
-			if bot:movement() and bot:movement().cool and bot:movement():cool() then
-				bot:movement():set_cool(false)
+			local mov = bot:movement()
+			if mov and (not mov.cool or mov:cool()) then
+				if mov._switch_to_not_cool then
+					mov:_switch_to_not_cool(true)
+				elseif mov.set_cool then
+					mov:set_cool(false)
+				end
 			end
 			if bot:base().kpr_is_keeper and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) then
 				self:send_state(bot, self:get_lua_networking_text(peer_id, bot, 1), false)
@@ -603,11 +604,7 @@ function Keepers:try_assign_bot_hostage_control(t)
 
 	local player_unit = managers.player and managers.player:player_unit()
 	local peer_id = managers.network and managers.network:session() and managers.network:session():local_peer():id() or 1
-	local can_mask_in_stealth = false
-	if is_stealth and self.settings.hostage_control_mode and alive(player_unit) then
-		local state_name = player_unit:movement() and player_unit:movement():current_state_name()
-		can_mask_in_stealth = state_name ~= 'mask_off' and state_name ~= 'clean' and state_name ~= 'civilian'
-	end
+	local can_mask_in_stealth = is_stealth and self.settings.hostage_control_mode and alive(player_unit)
 
 	local inflight_ties = 0
 	local free_bots = {}
@@ -617,8 +614,13 @@ function Keepers:try_assign_bot_hostage_control(t)
 			local cc_busy = CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]
 			if is_stealth and can_mask_in_stealth then
 				bot:base().kpr_awaken = 2
-				if bot:movement() and bot:movement().cool and bot:movement():cool() then
-					bot:movement():set_cool(false)
+				local mov = bot:movement()
+				if mov and (not mov.cool or mov:cool()) then
+					if mov._switch_to_not_cool then
+						mov:_switch_to_not_cool(true)
+					elseif mov.set_cool then
+						mov:set_cool(false)
+					end
 				end
 				if bot:base().kpr_is_keeper and not cc_busy then
 					self:send_state(bot, self:get_lua_networking_text(peer_id, bot, 1), false)
