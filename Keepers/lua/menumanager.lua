@@ -540,7 +540,8 @@ function Keepers:on_hostage_control_toggled(enabled)
 	local peer_id = managers.network and managers.network:session() and managers.network:session():local_peer():id() or 1
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
-		if alive(bot) and self:can_change_state(bot) then
+		local ucd = alive(bot) and bot:character_damage()
+		if alive(bot) and ucd and not (ucd.need_revive and ucd:need_revive()) and not (ucd.arrested and ucd:arrested()) and not (ucd.dead and ucd:dead()) then
 			bot:base().kpr_awaken = 2
 			local mov = bot:movement()
 			if mov and (not mov.cool or mov:cool()) then
@@ -550,18 +551,23 @@ function Keepers:on_hostage_control_toggled(enabled)
 					mov:set_cool(false)
 				end
 			end
-			if bot:base().kpr_is_keeper and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) then
-				self:send_state(bot, self:get_lua_networking_text(peer_id, bot, 1), false)
-			end
-			local obj = bot:brain() and bot:brain():objective()
-			local busy = obj and (obj.type == 'revive' or obj.type == 'act' or obj.type == 'free' or obj.kpr_hostage_tie)
-			if not busy and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) and bot:brain() then
-				bot:brain():set_objective({
-					type = 'follow',
-					scan = true,
-					haste = 'run',
-					follow_unit = player_unit,
-				})
+			if self:can_change_state(bot) then
+				if bot:base().kpr_is_keeper and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) then
+					self:send_state(bot, self:get_lua_networking_text(peer_id, bot, 1), false)
+				end
+				local obj = bot:brain() and bot:brain():objective()
+				if obj and obj.forced then
+					obj.forced = nil
+				end
+				local busy = obj and (obj.type == 'revive' or obj.type == 'act' or obj.type == 'free' or obj.kpr_hostage_tie)
+				if not busy and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) and bot:brain() then
+					bot:brain():set_objective({
+						type = 'follow',
+						scan = true,
+						haste = 'run',
+						follow_unit = player_unit,
+					})
+				end
 			end
 		end
 	end
@@ -610,7 +616,8 @@ function Keepers:try_assign_bot_hostage_control(t)
 	local free_bots = {}
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
-		if alive(bot) and self:can_change_state(bot) then
+		local ucd = alive(bot) and bot:character_damage()
+		if alive(bot) and ucd and not (ucd.need_revive and ucd:need_revive()) and not (ucd.arrested and ucd:arrested()) and not (ucd.dead and ucd:dead()) then
 			local cc_busy = CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]
 			if is_stealth and can_mask_in_stealth then
 				bot:base().kpr_awaken = 2
@@ -627,22 +634,24 @@ function Keepers:try_assign_bot_hostage_control(t)
 				end
 			end
 
-			local obj = bot:brain() and bot:brain():objective()
-			local scan_obj = obj
-			while scan_obj do
-				if scan_obj.kpr_hostage_tie then
-					inflight_ties = inflight_ties + 1
-					break
+			if self:can_change_state(bot) then
+				local obj = bot:brain() and bot:brain():objective()
+				local scan_obj = obj
+				while scan_obj do
+					if scan_obj.kpr_hostage_tie then
+						inflight_ties = inflight_ties + 1
+						break
+					end
+					scan_obj = scan_obj.followup_objective
 				end
-				scan_obj = scan_obj.followup_objective
-			end
 
-			local allow_keeper = is_stealth and can_mask_in_stealth
-			if not cc_busy and (allow_keeper or not bot:base().kpr_is_keeper) then
-				local mov = bot:movement()
-				local carrying = mov and mov.carrying_bag and mov:carrying_bag()
-				if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_convert_joker and not obj.kpr_hostage_tie)) then
-					table.insert(free_bots, bot)
+				local allow_keeper = is_stealth and can_mask_in_stealth
+				if not cc_busy and (allow_keeper or not bot:base().kpr_is_keeper) then
+					local mov = bot:movement()
+					local carrying = mov and mov.carrying_bag and mov:carrying_bag()
+					if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_convert_joker and not obj.kpr_hostage_tie)) then
+						table.insert(free_bots, bot)
+					end
 				end
 			end
 		end
