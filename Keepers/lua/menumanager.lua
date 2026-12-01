@@ -662,15 +662,28 @@ function Keepers:try_assign_bot_hostage_control(t)
 	end
 
 	local civilians = managers.enemy and managers.enemy:all_civilians() or {}
-	local tie_eq = managers.player and managers.player:has_special_equipment('cable_tie')
-	local ties_left = tie_eq and (tonumber(Application:digest_value(tie_eq.amount, false)) or 0) or 0
+	local ties_left = 0
+	if managers.player then
+		local eq = managers.player._equipment and managers.player._equipment.specials and managers.player._equipment.specials.cable_tie
+		if type(eq) == 'table' and eq.amount ~= nil then
+			local raw = type(eq.amount) == 'table' and eq.amount[1] or eq.amount
+			local ok, val = pcall(Application.digest_value, Application, raw, false)
+			if ok and tonumber(val) then
+				ties_left = tonumber(val)
+			elseif tonumber(raw) then
+				ties_left = tonumber(raw)
+			end
+		elseif managers.player:has_special_equipment('cable_tie') then
+			ties_left = 1
+		end
+	end
 	local available_ties = math.max(0, ties_left - inflight_ties)
 
 	-- 1) Tie surrendered civilians on the ground (multiple bots in parallel, respecting remaining cable_ties)
 	local assigned_civs = {}
 	while available_ties > 0 and #free_bots > 0 do
 		local best_civ, best_bot, best_bot_idx
-		local best_dis = 1500
+		local best_dis = 2500
 		for ckey, civ_data in pairs(civilians) do
 			local civ = civ_data and civ_data.unit
 			if alive(civ) and not assigned_civs[ckey] then
@@ -717,29 +730,29 @@ function Keepers:try_assign_bot_hostage_control(t)
 			best_bot:brain():set_objective(so)
 			table.remove(free_bots, best_bot_idx)
 			available_ties = available_ties - 1
-		else
-			-- Avoid retrying unreachable civ in same tick
 		end
 	end
 
-	-- 2) Intimidate standing/alerted/fleeing civilians so they drop to the ground
+	-- 2) Spread out to intimidate standing/calm/alerted/fleeing civilians so they drop to the ground
+	local approached_civs = {}
 	if #free_bots > 0 then
 		for ckey, civ_data in pairs(civilians) do
 			if #free_bots == 0 then
 				break
 			end
 			local civ = civ_data and civ_data.unit
-			if alive(civ) then
+			if alive(civ) and not approached_civs[ckey] then
 				local brain = civ:brain()
 				local char_tweak = civ:base() and civ:base().char_tweak and civ:base():char_tweak()
 				local anim = civ:anim_data()
 				local inter = civ:interaction()
 				local already_down = (anim and anim.drop) or (inter and inter:active())
 				if brain and char_tweak and char_tweak.intimidateable and not char_tweak.is_escort and not (brain.is_tied and brain:is_tied()) and not already_down then
-					if not self._hostage_shout_t[ckey] or now - self._hostage_shout_t[ckey] >= 1.8 then
-						local cpos = civ:position()
+					local cpos = civ:position()
+					local near_player = not alive(player_unit) or mvec3_dis(player_unit:position(), cpos) <= 2500
+					if near_player then
 						local closest_bot, closest_idx
-						local closest_dis = 1500
+						local closest_dis = 2500
 						for idx, bot in ipairs(free_bots) do
 							local dis = mvec3_dis(bot:position(), cpos)
 							if dis <= closest_dis then
@@ -749,11 +762,38 @@ function Keepers:try_assign_bot_hostage_control(t)
 							end
 						end
 						if alive(closest_bot) then
-							self._hostage_shout_t[ckey] = now
-							if closest_bot:sound() then
-								closest_bot:sound():say('f02x_sin', true)
+							approached_civs[ckey] = true
+							if closest_dis <= 900 and (not self._hostage_shout_t[ckey] or now - self._hostage_shout_t[ckey] >= 1.5) then
+								self._hostage_shout_t[ckey] = now
+								if closest_bot:sound() then
+									closest_bot:sound():say('f02x_sin', true)
+								end
+								brain:on_intimidated(1, closest_bot)
 							end
-							brain:on_intimidated(1, closest_bot)
+							if closest_dis > 250 then
+								local tracker = managers.navigation and managers.navigation:create_nav_tracker(cpos, true)
+								local nav_pos = tracker and tracker:field_position() or cpos
+								if tracker then
+									managers.navigation:destroy_nav_tracker(tracker)
+								end
+								local nav_seg = managers.navigation and managers.navigation:get_nav_seg_from_pos(nav_pos, true)
+								closest_bot:brain():set_objective({
+									type = 'defend_area',
+									kpr_hostage_approach = true,
+									pos = nav_pos,
+									nav_seg = nav_seg,
+									attitude = 'avoid',
+									stance = 'hos',
+									haste = 'run',
+									scan = true,
+									duration = 2.5,
+									followup_objective = alive(player_unit) and {
+										type = 'follow',
+										scan = true,
+										follow_unit = player_unit,
+									} or nil
+								})
+							end
 							table.remove(free_bots, closest_idx)
 						end
 					end
@@ -762,13 +802,14 @@ function Keepers:try_assign_bot_hostage_control(t)
 		end
 	end
 
-	-- 3) In stealth hostage control mode, keep bots running near the player
+	-- 3) In stealth hostage control mode, keep remaining idle bots near the player
 	if is_stealth and can_mask_in_stealth and alive(player_unit) then
 		local ppos = player_unit:position()
 		for _, bot in ipairs(free_bots) do
 			local obj = bot:brain() and bot:brain():objective()
+			local is_approaching = obj and obj.kpr_hostage_approach
 			local needs_run_follow = not obj or obj.type ~= 'follow' or (obj.follow_unit == player_unit and obj.haste ~= 'run')
-			if mvec3_dis(bot:position(), ppos) > 800 and needs_run_follow then
+			if not is_approaching and mvec3_dis(bot:position(), ppos) > 1200 and needs_run_follow then
 				bot:brain():set_objective({
 					type = 'follow',
 					scan = true,
@@ -2418,6 +2459,12 @@ function Keepers:get_special_objective(bot_unit, secondary, wp_position, retriev
 			if not pos then
 				if interaction.tweak_data:sub(-10, -1) == 'carry_drop' then
 					pos = interaction:interact_position()
+				elseif interaction.tweak_data == 'intimidate' then
+					local tracker = managers.navigation and managers.navigation:create_nav_tracker(interaction:interact_position(), true)
+					pos = tracker and tracker:field_position() or interaction:interact_position()
+					if tracker then
+						managers.navigation:destroy_nav_tracker(tracker)
+					end
 				else
 					return
 				end
