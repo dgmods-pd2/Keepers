@@ -225,6 +225,18 @@ function PlayerStandard:_start_action_interact(t, input, timer, interact_object)
 	end
 end
 
+local kpr_original_playerstandard_startactionreload = PlayerStandard._start_action_reload
+function PlayerStandard:_start_action_reload(t, ...)
+	kpr_original_playerstandard_startactionreload(self, t, ...)
+	if Keepers and Keepers.enabled and self._state_data and self._state_data.reload_expire_t then
+		if Network and Network:is_server() then
+			Keepers:cover_reloading_unit(self._unit)
+		elseif LuaNetworking and LuaNetworking.SendToPeer then
+			LuaNetworking:SendToPeer(1, 'KPR_ReloadCover', '')
+		end
+	end
+end
+
 local kpr_original_playerstandard_exit = PlayerStandard.exit
 function PlayerStandard:exit(state_data, new_state_name)
 	kpr_original_playerstandard_exit(self, state_data, new_state_name)

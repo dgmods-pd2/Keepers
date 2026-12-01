@@ -369,13 +369,19 @@ function Keepers:cover_reloading_unit(reloader_unit)
 		end
 	end
 
-	if alive(best_bot) and best_dis and best_dis > 350 then
+	if alive(best_bot) and best_dis and best_dis > 150 then
 		self._reload_cover_t[ukey] = now
 		self._reload_cover_t[best_bot:key()] = now
 		local brain = best_bot:brain()
 		local cur_obj = brain:objective()
-		local cover_pos = brain:kpr_get_position_around(rpos, 250) or rpos
+		local cover_pos = brain:kpr_get_position_around(rpos, 220) or rpos
 		local nav_seg = managers.navigation:get_nav_seg_from_pos(cover_pos, true)
+		local is_player_reloader = managers.network and managers.network:session() and managers.network:session():peer_by_unit(reloader_unit) ~= nil
+		local fallback_obj = (cur_obj and cur_obj.type == 'follow') and cur_obj or (is_player_reloader and {
+			type = 'follow',
+			scan = true,
+			follow_unit = reloader_unit
+		} or nil)
 		local cover_obj = {
 			type = 'defend_area',
 			kpr_reload_cover = true,
@@ -385,12 +391,9 @@ function Keepers:cover_reloading_unit(reloader_unit)
 			stance = 'hos',
 			haste = 'run',
 			scan = true,
-			interrupt_dis = 300,
-			followup_objective = (cur_obj and cur_obj.type == 'follow') and cur_obj or {
-				type = 'follow',
-				scan = true,
-				follow_unit = reloader_unit
-			}
+			interrupt_dis = 0,
+			interrupt_health = 0,
+			followup_objective = fallback_obj
 		}
 		brain:set_objective(cover_obj)
 		DelayedCalls:Add('DelayedModKPR_EndReloadCover_' .. tostring(best_bot:key()), 2.5, function()
