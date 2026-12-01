@@ -60,5 +60,12 @@
 	"kpr_options_joker_name_desc"  : "Give a name to your jokers.",
 
 	"kpr_options_joker_speed_title" : "Jokers move like TeamAIs",
-	"kpr_options_joker_speed_desc"  : "Jokers will use the speed and suppression settings used by bots."
+	"kpr_options_joker_speed_desc"  : "Jokers will use the speed and suppression settings used by bots.",
+
+	"kpr_keybind_hostage_control_title" : "Keybind: Hostage Control",
+	"kpr_keybind_hostage_control_desc"  : "Toggle Hostage Control mode. In Stealth, bots mask up, run to your side, and intimidate/tie nearby civilians.",
+	"kpr_options_hostage_control_mode_title" : "Hostage Control Mode (Stealth)",
+	"kpr_options_hostage_control_mode_desc"  : "When enabled in Stealth, bots mask up, stay by your side, intimidate civilians, and tie hostages using your cable ties.",
+	"kpr_options_hostage_control_loud_auto_title" : "Auto Hostage Control in Loud",
+	"kpr_options_hostage_control_loud_auto_desc"  : "In Loud, bots automatically intimidate standing/alerted civilians and tie downed untied civilians using your cable ties."
 }

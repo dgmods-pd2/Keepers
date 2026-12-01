@@ -190,8 +190,13 @@ if Network:is_server() then
 	local kpr_original_groupaistatebase_update = GroupAIStateBase.update
 	function GroupAIStateBase:update(t, dt)
 		kpr_original_groupaistatebase_update(self, t, dt)
-		if Keepers and Keepers.try_assign_bot_convert_joker then
-			Keepers:try_assign_bot_convert_joker(t)
+		if Keepers then
+			if Keepers.try_assign_bot_convert_joker then
+				Keepers:try_assign_bot_convert_joker(t)
+			end
+			if Keepers.try_assign_bot_hostage_control then
+				Keepers:try_assign_bot_hostage_control(t)
+			end
 		end
 	end
 end

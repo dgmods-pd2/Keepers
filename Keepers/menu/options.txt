@@ -173,6 +173,31 @@
 			"func" : "KeybindStay"
 		},
 		{
+			"type" : "keybind",
+			"id" : "kpr_keybind_hostage_control",
+			"title" : "kpr_keybind_hostage_control_title",
+			"description" : "kpr_keybind_hostage_control_desc",
+			"keybind_id" : "keepers_hostage_control",
+			"run_in_game" : true,
+			"func" : "KeybindHostageControl"
+		},
+		{
+			"type" : "toggle",
+			"id" : "hostage_control_mode",
+			"title" : "kpr_options_hostage_control_mode_title",
+			"description" : "kpr_options_hostage_control_mode_desc",
+			"callback" : "KeepersMenuCheckboxClbk",
+			"value" : "hostage_control_mode"
+		},
+		{
+			"type" : "toggle",
+			"id" : "hostage_control_loud_auto",
+			"title" : "kpr_options_hostage_control_loud_auto_title",
+			"description" : "kpr_options_hostage_control_loud_auto_desc",
+			"callback" : "KeepersMenuCheckboxClbk",
+			"value" : "hostage_control_loud_auto"
+		},
+		{
 			"type" : "multiple_choice",
 			"id" : "keybind_mode",
 			"title" : "kpr_options_keybind_mode_title",

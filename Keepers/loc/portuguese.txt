@@ -60,5 +60,12 @@
 	"kpr_options_joker_name_desc"  : "Define o nome exibido acima dos inimigos convertidos por voce.",
 
 	"kpr_options_joker_speed_title" : "Jokers com velocidade de TeamAI",
-	"kpr_options_joker_speed_desc"  : "Faz inimigos convertidos correrem na mesma velocidade dos bots aliados."
+	"kpr_options_joker_speed_desc"  : "Faz inimigos convertidos correrem na mesma velocidade dos bots aliados.",
+
+	"kpr_keybind_hostage_control_title" : "Atalho: Controle de Refens",
+	"kpr_keybind_hostage_control_desc"  : "Liga ou desliga o modo Controle de Refens. No Stealth, os bots colocam a mascara, correm ate voce e rendem/amarram civis proximos.",
+	"kpr_options_hostage_control_mode_title" : "Modo Controle de Refens (Stealth)",
+	"kpr_options_hostage_control_mode_desc"  : "Quando ativado no Stealth, os bots colocam a mascara, ficam do seu lado, intimidam civis e amarram refens consumindo suas abracadeiras.",
+	"kpr_options_hostage_control_loud_auto_title" : "Controle Automatico de Refens no Loud",
+	"kpr_options_hostage_control_loud_auto_desc"  : "No Loud, os bots intimidam civis alertados/em pe e amarram civis deitados sem estar amarrados, consumindo suas abracadeiras."
 }
