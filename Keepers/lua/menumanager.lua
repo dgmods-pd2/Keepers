@@ -509,30 +509,48 @@ function Keepers:prioritize_threat_for_player(victim_unit)
 	if not Network or not Network:is_server() or not alive(victim_unit) then
 		return
 	end
-	if self:any_player_needs_revive() then
-		return
-	end
 	local now = TimerManager:game():time()
 	local ukey = victim_unit:key()
-	if self._threat_help_t[ukey] and now - self._threat_help_t[ukey] < 2.0 then
+	if self._threat_help_t[ukey] and now - self._threat_help_t[ukey] < 1.5 then
 		return
 	end
 	self._threat_help_t[ukey] = now
 
 	local gstate = managers.groupai and managers.groupai:state()
-	if not gstate or gstate:whisper_mode() or self:any_player_needs_revive() then
+	if not gstate or gstate:whisper_mode() then
 		return
 	end
 
 	local vpos = victim_unit:position()
+
+	-- Localiza o Taser ou Cloaker atacante mais proximo da vitima
+	local attacker_unit, attacker_dis
+	if managers.enemy and managers.enemy.all_enemies then
+		for _, edata in pairs(managers.enemy:all_enemies() or {}) do
+			local eunit = edata and edata.unit
+			if alive(eunit) and eunit:character_damage() and not eunit:character_damage():dead() then
+				local tt = eunit:base() and eunit:base()._tweak_table
+				if tt == 'taser' or tt == 'spooc' then
+					local d = mvec3_dis(eunit:position(), vpos)
+					if d < 2500 and (not attacker_dis or d < attacker_dis) then
+						attacker_dis = d
+						attacker_unit = eunit
+					end
+				end
+			end
+		end
+	end
+
 	local best_bot, best_dis
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
-		if alive(bot) and not bot:base().kpr_is_keeper and self:can_change_state(bot) then
+		if alive(bot) and bot ~= victim_unit and self:can_change_state(bot) then
 			local obj = bot:brain() and bot:brain():objective()
-			if not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help) then
+			if not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_threat_help) then
+				local is_keeper = bot:base().kpr_is_keeper
+				local max_dis = is_keeper and 1500 or 2500
 				local dis = mvec3_dis(bot:position(), vpos)
-				if dis < 2500 and (not best_dis or dis < best_dis) then
+				if dis < max_dis and (not best_dis or dis < best_dis) then
 					best_dis = dis
 					best_bot = bot
 				end
@@ -543,8 +561,25 @@ function Keepers:prioritize_threat_for_player(victim_unit)
 	if alive(best_bot) then
 		local brain = best_bot:brain()
 		local cur_obj = brain:objective()
-		local cover_pos = brain:kpr_get_position_around(vpos, 250) or vpos
+		local ub = best_bot:base()
+		local saved_keeper
+		if ub and ub.kpr_is_keeper and ub.kpr_keep_position and (ub.kpr_mode or 1) ~= 1 then
+			saved_keeper = self:make_restore_keeper_state_objective(best_bot)
+			if saved_keeper and saved_keeper.kpr_keep_position then
+				saved_keeper.kpr_keep_position = mvec3_cpy(saved_keeper.kpr_keep_position)
+			end
+			self:send_state(best_bot, self:get_lua_networking_text(ub.kpr_following_peer_id or 1, best_bot, 1), false)
+		end
+
+		local focus_pos = alive(attacker_unit) and attacker_unit:position() or vpos
+		local cover_pos = brain:kpr_get_position_around(alive(attacker_unit) and math.lerp(vpos, focus_pos, 0.5) or vpos, 250) or vpos
 		local nav_seg = managers.navigation:get_nav_seg_from_pos(cover_pos, true)
+		local is_player_victim = managers.network and managers.network:session() and managers.network:session():peer_by_unit(victim_unit) ~= nil
+		local fallback_obj = saved_keeper or ((cur_obj and cur_obj.type == 'follow') and cur_obj or (is_player_victim and {
+			type = 'follow',
+			scan = true,
+			follow_unit = victim_unit
+		} or nil))
 		local rescue_obj = {
 			type = 'defend_area',
 			kpr_threat_help = true,
@@ -555,18 +590,38 @@ function Keepers:prioritize_threat_for_player(victim_unit)
 			haste = 'run',
 			scan = true,
 			interrupt_dis = 0,
-			followup_objective = (cur_obj and cur_obj.type == 'follow') and cur_obj or {
-				type = 'follow',
-				scan = true,
-				follow_unit = victim_unit
-			}
+			interrupt_health = 0,
+			followup_objective = fallback_obj
 		}
 		brain:set_objective(rescue_obj)
-		DelayedCalls:Add('DelayedModKPR_EndThreatHelp_' .. tostring(best_bot:key()), 3.5, function()
-			if alive(best_bot) and best_bot:brain() and best_bot:brain():objective() == rescue_obj then
-				best_bot:brain():set_objective(rescue_obj.followup_objective)
+
+		if alive(attacker_unit) and brain._logic_data then
+			pcall(function()
+				local data = brain._logic_data
+				local att_data = CopLogicBase._create_detected_attention_object_data(TimerManager:game():time(), best_bot, attacker_unit:key(), attacker_unit, attacker_unit:movement():m_head_pos(), attacker_unit:movement():nav_tracker())
+				if att_data then
+					att_data.verified = true
+					att_data.reaction = AIAttentionObject.REACT_SHOOT
+					data.detected_attention_objects[attacker_unit:key()] = att_data
+					CopLogicBase._set_attention_obj(data, att_data, AIAttentionObject.REACT_SHOOT)
+				end
+			end)
+		end
+
+		local ticks = 0
+		local function check_end()
+			ticks = ticks + 1
+			if not alive(best_bot) or not best_bot:brain() or best_bot:brain():objective() ~= rescue_obj then
+				return
 			end
-		end)
+			local attacker_dead = not alive(attacker_unit) or (attacker_unit:character_damage() and attacker_unit:character_damage():dead())
+			if (alive(attacker_unit) and attacker_dead) or ticks >= 8 then
+				best_bot:brain():set_objective(rescue_obj.followup_objective)
+				return
+			end
+			DelayedCalls:Add('DelayedModKPR_EndThreatHelp_' .. tostring(best_bot:key()), 0.5, check_end)
+		end
+		DelayedCalls:Add('DelayedModKPR_EndThreatHelp_' .. tostring(best_bot:key()), 0.5, check_end)
 	end
 end
 
