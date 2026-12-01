@@ -87,3 +87,19 @@ function ZipLineInteractionExt:interact(player)
 		end
 	end
 end
+
+local kpr_original_intimitateinteractionext_interactblocked = IntimitateInteractionExt._interact_blocked
+function IntimitateInteractionExt:_interact_blocked(player)
+	if _is_bot(player) then
+		if self.tweak_data == 'intimidate' then
+			return not (managers.player and managers.player:has_special_equipment('cable_tie'))
+		elseif self.tweak_data == 'hostage_convert' then
+			return false
+		end
+		if not (player:movement() and player:movement().zipline_unit) then
+			return false
+		end
+	end
+
+	return kpr_original_intimitateinteractionext_interactblocked(self, player)
+end

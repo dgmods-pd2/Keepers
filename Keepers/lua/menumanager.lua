@@ -356,11 +356,13 @@ function Keepers:cover_reloading_unit(reloader_unit)
 	local best_bot, best_dis
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
-		if alive(bot) and bot ~= reloader_unit and self:can_change_state(bot) then
+		if alive(bot) and bot ~= reloader_unit and self:can_change_state(bot) and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) then
 			local bkey = bot:key()
 			if not (self._reload_cover_t[bkey] and now - self._reload_cover_t[bkey] < 2.5) then
+				local mov = bot:movement()
+				local carrying = mov and mov.carrying_bag and mov:carrying_bag()
 				local obj = bot:brain() and bot:brain():objective()
-				if not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help) then
+				if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_hostage_tie and not obj.kpr_convert_joker)) then
 					local is_keeper = bot:base().kpr_is_keeper
 					local max_dis = is_keeper and 700 or 900
 					local dis = mvec3_dis(bot:position(), rpos)
@@ -449,11 +451,11 @@ function Keepers:help_bag_nearby_loot(player_unit, origin_pos)
 	local free_bots = {}
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
-		if alive(bot) and not bot:base().kpr_is_keeper and self:can_change_state(bot) then
+		if alive(bot) and not bot:base().kpr_is_keeper and self:can_change_state(bot) and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) then
 			local mov = bot:movement()
 			local obj = bot:brain() and bot:brain():objective()
 			local carrying = mov and mov.carrying_bag and mov:carrying_bag()
-			if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help)) then
+			if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_hostage_tie and not obj.kpr_convert_joker)) then
 				if mvec3_dis(bot:position(), origin_pos) < 1800 then
 					table.insert(free_bots, bot)
 				end
@@ -531,20 +533,28 @@ function Keepers:on_hostage_control_toggled(enabled)
 	end
 
 	local player_unit = managers.player and managers.player:player_unit()
+	if not alive(player_unit) then
+		return
+	end
+	local state_name = player_unit:movement() and player_unit:movement():current_state_name()
+	if state_name == 'mask_off' or state_name == 'clean' or state_name == 'civilian' then
+		return
+	end
+
 	local peer_id = managers.network and managers.network:session() and managers.network:session():local_peer():id() or 1
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
-		if alive(bot) then
-			if bot:base().kpr_awaken ~= 2 then
-				bot:base().kpr_awaken = 2
-				if bot:movement() and bot:movement()._switch_to_not_cool then
-					bot:movement():_switch_to_not_cool(true)
-				end
+		if alive(bot) and self:can_change_state(bot) then
+			bot:base().kpr_awaken = 2
+			if bot:movement() and bot:movement().cool and bot:movement():cool() then
+				bot:movement():set_cool(false)
 			end
-			if bot:base().kpr_is_keeper then
+			if bot:base().kpr_is_keeper and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) then
 				self:send_state(bot, self:get_lua_networking_text(peer_id, bot, 1), false)
 			end
-			if alive(player_unit) and bot:brain() then
+			local obj = bot:brain() and bot:brain():objective()
+			local busy = obj and (obj.type == 'revive' or obj.type == 'act' or obj.type == 'free' or obj.kpr_hostage_tie)
+			if not busy and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) and bot:brain() then
 				bot:brain():set_objective({
 					type = 'follow',
 					scan = true,
@@ -561,10 +571,19 @@ function Keepers:try_assign_bot_hostage_control(t)
 		return
 	end
 	local now = t or (TimerManager and TimerManager:game():time()) or 0
+	if now < self._hostage_control_t then
+		self._hostage_control_t = 0
+	end
 	if now - self._hostage_control_t < 0.8 then
 		return
 	end
 	self._hostage_control_t = now
+
+	for k, ts in pairs(self._hostage_shout_t) do
+		if now - ts > 10 then
+			self._hostage_shout_t[k] = nil
+		end
+	end
 
 	local gstate = managers.groupai and managers.groupai:state()
 	if not gstate or self:any_player_needs_revive() then
@@ -584,26 +603,41 @@ function Keepers:try_assign_bot_hostage_control(t)
 
 	local player_unit = managers.player and managers.player:player_unit()
 	local peer_id = managers.network and managers.network:session() and managers.network:session():local_peer():id() or 1
+	local can_mask_in_stealth = false
+	if is_stealth and self.settings.hostage_control_mode and alive(player_unit) then
+		local state_name = player_unit:movement() and player_unit:movement():current_state_name()
+		can_mask_in_stealth = state_name ~= 'mask_off' and state_name ~= 'clean' and state_name ~= 'civilian'
+	end
 
+	local inflight_ties = 0
 	local free_bots = {}
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
-		if alive(bot) then
-			if is_stealth and self.settings.hostage_control_mode then
-				if bot:base().kpr_awaken ~= 2 then
-					bot:base().kpr_awaken = 2
-					if bot:movement() and bot:movement()._switch_to_not_cool then
-						bot:movement():_switch_to_not_cool(true)
-					end
+		if alive(bot) and self:can_change_state(bot) then
+			local cc_busy = CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]
+			if is_stealth and can_mask_in_stealth then
+				bot:base().kpr_awaken = 2
+				if bot:movement() and bot:movement().cool and bot:movement():cool() then
+					bot:movement():set_cool(false)
 				end
-				if bot:base().kpr_is_keeper then
+				if bot:base().kpr_is_keeper and not cc_busy then
 					self:send_state(bot, self:get_lua_networking_text(peer_id, bot, 1), false)
 				end
 			end
 
-			if self:can_change_state(bot) then
+			local obj = bot:brain() and bot:brain():objective()
+			local scan_obj = obj
+			while scan_obj do
+				if scan_obj.kpr_hostage_tie then
+					inflight_ties = inflight_ties + 1
+					break
+				end
+				scan_obj = scan_obj.followup_objective
+			end
+
+			local allow_keeper = is_stealth and can_mask_in_stealth
+			if not cc_busy and (allow_keeper or not bot:base().kpr_is_keeper) then
 				local mov = bot:movement()
-				local obj = bot:brain() and bot:brain():objective()
 				local carrying = mov and mov.carrying_bag and mov:carrying_bag()
 				if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_convert_joker and not obj.kpr_hostage_tie)) then
 					table.insert(free_bots, bot)
@@ -612,88 +646,105 @@ function Keepers:try_assign_bot_hostage_control(t)
 		end
 	end
 
-	if #free_bots == 0 then
+	if #free_bots == 0 or (is_stealth and not can_mask_in_stealth) then
 		return
 	end
 
 	local civilians = managers.enemy and managers.enemy:all_civilians() or {}
-	local has_ties = managers.player and managers.player:has_special_equipment('cable_tie')
+	local tie_eq = managers.player and managers.player:has_special_equipment('cable_tie')
+	local ties_left = tie_eq and (tonumber(Application:digest_value(tie_eq.amount, false)) or 0) or 0
+	local available_ties = math.max(0, ties_left - inflight_ties)
 
-	-- 1) Tie surrendered civilians on the ground (consumes player's cable_tie)
-	if has_ties then
-		local best_civ, best_bot
+	-- 1) Tie surrendered civilians on the ground (multiple bots in parallel, respecting remaining cable_ties)
+	local assigned_civs = {}
+	while available_ties > 0 and #free_bots > 0 do
+		local best_civ, best_bot, best_bot_idx
 		local best_dis = 1500
-		for _, civ_data in pairs(civilians) do
+		for ckey, civ_data in pairs(civilians) do
 			local civ = civ_data and civ_data.unit
-			if alive(civ) then
+			if alive(civ) and not assigned_civs[ckey] then
 				local brain = civ:brain()
 				local inter = civ:interaction()
 				if brain and not (brain.is_tied and brain:is_tied()) and inter and inter.tweak_data == 'intimidate' and inter:active() and not inter:disabled() and not self:is_interactable_unit_assigned(civ) then
 					local cpos = inter:interact_position() or civ:position()
-					for _, bot in ipairs(free_bots) do
+					for idx, bot in ipairs(free_bots) do
 						local dis = mvec3_dis(bot:position(), cpos)
 						if dis <= best_dis then
 							best_dis = dis
 							best_civ = civ
 							best_bot = bot
+							best_bot_idx = idx
 						end
 					end
 				end
 			end
 		end
 
-		if alive(best_civ) and alive(best_bot) then
-			local so = self:get_special_objective(best_bot, false, nil, nil, best_civ)
-			if so then
-				so.kpr_hostage_tie = true
-				so.haste = 'run'
-				if not best_bot:base().kpr_is_keeper and alive(player_unit) then
-					local tail = so
-					while tail.followup_objective do
-						tail = tail.followup_objective
-					end
-					if tail.type ~= 'follow' then
-						tail.followup_objective = {
-							type = 'follow',
-							scan = true,
-							follow_unit = player_unit,
-						}
-					end
+		if not alive(best_civ) or not alive(best_bot) then
+			break
+		end
+
+		assigned_civs[best_civ:key()] = true
+		local so = self:get_special_objective(best_bot, false, nil, nil, best_civ)
+		if so then
+			so.kpr_hostage_tie = true
+			so.kpr_ordered_by_peer_id = peer_id
+			so.haste = 'run'
+			if alive(player_unit) then
+				local tail = so
+				while tail.followup_objective do
+					tail = tail.followup_objective
 				end
-				best_bot:brain():set_objective(so)
-				return
+				if tail.type ~= 'follow' then
+					tail.followup_objective = {
+						type = 'follow',
+						scan = true,
+						follow_unit = player_unit,
+					}
+				end
 			end
+			best_bot:brain():set_objective(so)
+			table.remove(free_bots, best_bot_idx)
+			available_ties = available_ties - 1
+		else
+			-- Avoid retrying unreachable civ in same tick
 		end
 	end
 
 	-- 2) Intimidate standing/alerted/fleeing civilians so they drop to the ground
-	for ckey, civ_data in pairs(civilians) do
-		local civ = civ_data and civ_data.unit
-		if alive(civ) then
-			local brain = civ:brain()
-			local char_tweak = civ:base() and civ:base().char_tweak and civ:base():char_tweak()
-			local anim = civ:anim_data()
-			local inter = civ:interaction()
-			local already_down = (anim and anim.drop) or (inter and inter:active())
-			if brain and char_tweak and char_tweak.intimidateable and not char_tweak.is_escort and not (brain.is_tied and brain:is_tied()) and not already_down then
-				if not self._hostage_shout_t[ckey] or now - self._hostage_shout_t[ckey] >= 1.8 then
-					local cpos = civ:position()
-					local closest_bot
-					local closest_dis = 1500
-					for _, bot in ipairs(free_bots) do
-						local dis = mvec3_dis(bot:position(), cpos)
-						if dis <= closest_dis then
-							closest_dis = dis
-							closest_bot = bot
+	if #free_bots > 0 then
+		for ckey, civ_data in pairs(civilians) do
+			if #free_bots == 0 then
+				break
+			end
+			local civ = civ_data and civ_data.unit
+			if alive(civ) then
+				local brain = civ:brain()
+				local char_tweak = civ:base() and civ:base().char_tweak and civ:base():char_tweak()
+				local anim = civ:anim_data()
+				local inter = civ:interaction()
+				local already_down = (anim and anim.drop) or (inter and inter:active())
+				if brain and char_tweak and char_tweak.intimidateable and not char_tweak.is_escort and not (brain.is_tied and brain:is_tied()) and not already_down then
+					if not self._hostage_shout_t[ckey] or now - self._hostage_shout_t[ckey] >= 1.8 then
+						local cpos = civ:position()
+						local closest_bot, closest_idx
+						local closest_dis = 1500
+						for idx, bot in ipairs(free_bots) do
+							local dis = mvec3_dis(bot:position(), cpos)
+							if dis <= closest_dis then
+								closest_dis = dis
+								closest_bot = bot
+								closest_idx = idx
+							end
 						end
-					end
-					if alive(closest_bot) then
-						self._hostage_shout_t[ckey] = now
-						if closest_bot:sound() then
-							closest_bot:sound():say('f02x_sin', true)
+						if alive(closest_bot) then
+							self._hostage_shout_t[ckey] = now
+							if closest_bot:sound() then
+								closest_bot:sound():say('f02x_sin', true)
+							end
+							brain:on_intimidated(1, closest_bot)
+							table.remove(free_bots, closest_idx)
 						end
-						brain:on_intimidated(1, closest_bot)
-						break
 					end
 				end
 			end
@@ -701,11 +752,12 @@ function Keepers:try_assign_bot_hostage_control(t)
 	end
 
 	-- 3) In stealth hostage control mode, keep bots running near the player
-	if is_stealth and self.settings.hostage_control_mode and alive(player_unit) then
+	if is_stealth and can_mask_in_stealth and alive(player_unit) then
 		local ppos = player_unit:position()
 		for _, bot in ipairs(free_bots) do
 			local obj = bot:brain() and bot:brain():objective()
-			if mvec3_dis(bot:position(), ppos) > 800 and (not obj or obj.type ~= 'follow') then
+			local needs_run_follow = not obj or obj.type ~= 'follow' or (obj.follow_unit == player_unit and obj.haste ~= 'run')
+			if mvec3_dis(bot:position(), ppos) > 800 and needs_run_follow then
 				bot:brain():set_objective({
 					type = 'follow',
 					scan = true,
@@ -723,6 +775,9 @@ function Keepers:try_assign_bot_convert_joker(t)
 		return
 	end
 	local now = t or (TimerManager and TimerManager:game():time()) or 0
+	if now < self._convert_joker_t then
+		self._convert_joker_t = 0
+	end
 	if now - self._convert_joker_t < 1.5 then
 		return
 	end
@@ -755,63 +810,65 @@ function Keepers:try_assign_bot_convert_joker(t)
 		return
 	end
 
-	local cop_unit, cop_pos
+	local free_bots = {}
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		if alive(bot) and not bot:base().kpr_is_keeper and self:can_change_state(bot) and not (CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]) then
+			local mov = bot:movement()
+			local obj = bot:brain() and bot:brain():objective()
+			local carrying = mov and mov.carrying_bag and mov:carrying_bag()
+			if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_convert_joker and not obj.kpr_hostage_tie)) then
+				table.insert(free_bots, bot)
+			end
+		end
+	end
+	if #free_bots == 0 then
+		return
+	end
+
+	local best_cop, best_bot
+	local best_dis = 1200
 	for _, int_unit in ipairs(managers.interaction and managers.interaction._interactive_units or {}) do
 		if alive(int_unit) and int_unit:slot() == 22 then
 			local inter = int_unit:interaction()
 			if inter and inter.tweak_data == 'hostage_convert' and inter:active() and not inter:disabled() then
 				if not CopDamage.is_civilian(int_unit:base() and int_unit:base()._tweak_table) and not self:is_interactable_unit_assigned(int_unit) then
-					cop_unit = int_unit
-					cop_pos = inter:interact_position() or int_unit:position()
-					break
-				end
-			end
-		end
-	end
-	if not alive(cop_unit) or not cop_pos then
-		return
-	end
-
-	local best_bot
-	local best_dis = 1200
-	for _, record in pairs(gstate:all_AI_criminals() or {}) do
-		local bot = record and record.unit
-		if alive(bot) and self:can_change_state(bot) then
-			local mov = bot:movement()
-			local obj = bot:brain() and bot:brain():objective()
-			local carrying = mov and mov.carrying_bag and mov:carrying_bag()
-			if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_convert_joker)) then
-				local dis = mvec3_dis(bot:position(), cop_pos)
-				if dis <= best_dis then
-					best_dis = dis
-					best_bot = bot
+					local cpos = inter:interact_position() or int_unit:position()
+					for _, bot in ipairs(free_bots) do
+						local dis = mvec3_dis(bot:position(), cpos)
+						if dis <= best_dis then
+							best_dis = dis
+							best_cop = int_unit
+							best_bot = bot
+						end
+					end
 				end
 			end
 		end
 	end
 
-	if not alive(best_bot) then
+	if not alive(best_cop) or not alive(best_bot) then
 		return
 	end
 
-	local so = self:get_special_objective(best_bot, false, nil, nil, cop_unit)
+	local peer_id = session and session:local_peer():id() or 1
+	local so = self:get_special_objective(best_bot, false, nil, nil, best_cop)
 	if so then
 		so.kpr_convert_joker = true
+		so.kpr_ordered_by_peer_id = peer_id
 		so.haste = 'run'
-		if not best_bot:base().kpr_is_keeper then
-			local player_unit = managers.player and managers.player:player_unit()
-			if alive(player_unit) then
-				local tail = so
-				while tail.followup_objective do
-					tail = tail.followup_objective
-				end
-				if tail.type ~= 'follow' then
-					tail.followup_objective = {
-						type = 'follow',
-						scan = true,
-						follow_unit = player_unit
-					}
-				end
+		local player_unit = managers.player and managers.player:player_unit()
+		if alive(player_unit) then
+			local tail = so
+			while tail.followup_objective do
+				tail = tail.followup_objective
+			end
+			if tail.type ~= 'follow' then
+				tail.followup_objective = {
+					type = 'follow',
+					scan = true,
+					follow_unit = player_unit
+				}
 			end
 		end
 		best_bot:brain():set_objective(so)
@@ -889,7 +946,7 @@ function Keepers:prioritize_threat_for_player(victim_unit)
 		local cover_pos = brain:kpr_get_position_around(alive(attacker_unit) and math.lerp(vpos, focus_pos, 0.5) or vpos, 250) or vpos
 		local nav_seg = managers.navigation:get_nav_seg_from_pos(cover_pos, true)
 		local is_player_victim = managers.network and managers.network:session() and managers.network:session():peer_by_unit(victim_unit) ~= nil
-		local fallback_obj = saved_keeper or ((cur_obj and cur_obj.type == 'follow') and cur_obj or (is_player_victim and {
+		local fallback_obj = saved_keeper or ((cur_obj and cur_obj.kpr_reload_cover and cur_obj.followup_objective) and cur_obj.followup_objective) or ((cur_obj and cur_obj.type == 'follow') and cur_obj or (is_player_victim and {
 			type = 'follow',
 			scan = true,
 			follow_unit = victim_unit
@@ -1495,7 +1552,7 @@ function Keepers:reset_label(unit, is_converted, icon, ext_data)
 		if icon == self.icons.revive then
 			icon_color = ext_data == managers.network:session():local_peer():id() and Color.red or Color.white
 		end
-		local color = icon_color or tweak_data.chat_colors[managers.criminals:character_color_id_by_unit(unit)]
+		local color = icon_color or tweak_data.chat_colors[managers.criminals:character_color_id_by_unit(unit)] or Color.white
 		local texture, rect = tweak_data.hud_icons:get_icon_data(icon)
 		local bmp = name_label.panel:bitmap({
 			blend_mode = 'add',
@@ -1604,6 +1661,12 @@ end)
 
 Hooks:Add('BaseNetworkSessionOnLoadComplete', 'BaseNetworkSessionOnLoadComplete_KPR', function(local_peer, id)
 	Keepers:load_settings()
+	Keepers._hostage_control_t = 0
+	Keepers._convert_joker_t = 0
+	Keepers._hostage_shout_t = {}
+	Keepers._reload_cover_t = {}
+	Keepers._bag_loot_t = {}
+	Keepers._threat_help_t = {}
 	if id == 1 then
 		Keepers.enabled = true
 		Keepers.clients[1] = true
@@ -1828,6 +1891,9 @@ function Keepers:is_unit_interactable(unit, instigator)
 		drill_upgrade = true,
 		first_aid_kit = true,
 		hold_take_parachute = true,
+		hostage_move = true,
+		hostage_stay = true,
+		hostage_trade = true,
 		open_from_inside = true,
 		player_zipline = true,
 	}
@@ -1845,6 +1911,9 @@ function Keepers:is_unit_interactable(unit, instigator)
 	then
 		local interaction = unit:interaction()
 		local is_civ_tie = allow_civ_tie and interaction and interaction.tweak_data == 'intimidate'
+		if slot == 21 and not is_civ_tie then
+			return false
+		end
 		if not interaction
 			or (interaction._special_equipment and not is_civ_tie)
 			or forbidden_interactions[interaction.tweak_data]
@@ -2477,7 +2546,12 @@ function Keepers:on_action_started_SO(objective)
 	end
 
 	local interaction = alive(objective.interactive_unit) and objective.interactive_unit:interaction()
-	if interaction and interaction:active() and not interaction:disabled() then
+	local ipos = interaction and interaction:interact_position()
+	local valid_tweak = interaction and (not objective.interaction_name or interaction.tweak_data == objective.interaction_name)
+	local civ_brain = objective.interaction_name == 'intimidate' and alive(objective.interactive_unit) and objective.interactive_unit:brain()
+	local already_tied = civ_brain and civ_brain.is_tied and civ_brain:is_tied()
+	local in_range = not ipos or mvec3_dis(objective.bot_unit:position(), ipos) <= 250
+	if interaction and valid_tweak and not already_tied and in_range and interaction:active() and not interaction:disabled() then
 		-- qued
 	else
 		objective.bot_unit:brain():set_objective(objective.followup_objective)
@@ -2557,7 +2631,10 @@ function Keepers:on_completed_SO(objective)
 	local interactive_unit = objective.interactive_unit
 	if interactive_unit and alive(bot_unit) then
 		local interaction = alive(interactive_unit) and interactive_unit:interaction()
-		if interaction and interaction:active() and not interaction:disabled() then
+		local valid_tweak = interaction and (not objective.interaction_name or interaction.tweak_data == objective.interaction_name)
+		local civ_brain = objective.interaction_name == 'intimidate' and alive(interactive_unit) and interactive_unit:brain()
+		local already_tied = civ_brain and civ_brain.is_tied and civ_brain:is_tied()
+		if interaction and valid_tweak and not already_tied and interaction:active() and not interaction:disabled() then
 			interaction:interact(bot_unit)
 			objective.interactive_unit = nil
 		elseif objective.mkp_route or objective.mkp_bag then
