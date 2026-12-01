@@ -504,6 +504,107 @@ function Keepers:help_bag_nearby_loot(player_unit, origin_pos)
 	end
 end
 
+Keepers._convert_joker_t = Keepers._convert_joker_t or 0
+function Keepers:try_assign_bot_convert_joker(t)
+	if not Network or not Network:is_server() then
+		return
+	end
+	local now = t or (TimerManager and TimerManager:game():time()) or 0
+	if now - self._convert_joker_t < 1.5 then
+		return
+	end
+	self._convert_joker_t = now
+
+	local gstate = managers.groupai and managers.groupai:state()
+	if not gstate or gstate:whisper_mode() or self:any_player_needs_revive() then
+		return
+	end
+
+	local max_jokers = tonumber(managers.player and managers.player:upgrade_value('player', 'convert_enemies_max_minions', 0)) or 0
+	local session = managers.network and managers.network:session()
+	if session then
+		for _, peer in pairs(session:peers() or {}) do
+			local pu = peer:unit()
+			if alive(pu) and pu:base() and pu:base().upgrade_value then
+				local pmax = tonumber(pu:base():upgrade_value('player', 'convert_enemies_max_minions')) or 0
+				if pmax > max_jokers then
+					max_jokers = pmax
+				end
+			end
+		end
+	end
+	if max_jokers <= 0 then
+		return
+	end
+
+	local current_jokers = gstate.get_amount_enemies_converted_to_criminals and gstate:get_amount_enemies_converted_to_criminals() or 0
+	if current_jokers >= max_jokers then
+		return
+	end
+
+	local cop_unit, cop_pos
+	for _, int_unit in ipairs(managers.interaction and managers.interaction._interactive_units or {}) do
+		if alive(int_unit) and int_unit:slot() == 22 then
+			local inter = int_unit:interaction()
+			if inter and inter.tweak_data == 'hostage_convert' and inter:active() and not inter:disabled() then
+				if not CopDamage.is_civilian(int_unit:base() and int_unit:base()._tweak_table) and not self:is_interactable_unit_assigned(int_unit) then
+					cop_unit = int_unit
+					cop_pos = inter:interact_position() or int_unit:position()
+					break
+				end
+			end
+		end
+	end
+	if not alive(cop_unit) or not cop_pos then
+		return
+	end
+
+	local best_bot
+	local best_dis = 1200
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		if alive(bot) and self:can_change_state(bot) then
+			local mov = bot:movement()
+			local obj = bot:brain() and bot:brain():objective()
+			local carrying = mov and mov.carrying_bag and mov:carrying_bag()
+			if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_convert_joker)) then
+				local dis = mvec3_dis(bot:position(), cop_pos)
+				if dis <= best_dis then
+					best_dis = dis
+					best_bot = bot
+				end
+			end
+		end
+	end
+
+	if not alive(best_bot) then
+		return
+	end
+
+	local so = self:get_special_objective(best_bot, false, nil, nil, cop_unit)
+	if so then
+		so.kpr_convert_joker = true
+		so.haste = 'run'
+		if not best_bot:base().kpr_is_keeper then
+			local player_unit = managers.player and managers.player:player_unit()
+			if alive(player_unit) then
+				local tail = so
+				while tail.followup_objective do
+					tail = tail.followup_objective
+				end
+				if tail.type ~= 'follow' then
+					tail.followup_objective = {
+						type = 'follow',
+						scan = true,
+						follow_unit = player_unit
+					}
+				end
+			end
+		end
+		best_bot:brain():set_objective(so)
+	end
+end
+
 Keepers._threat_help_t = Keepers._threat_help_t or {}
 function Keepers:prioritize_threat_for_player(victim_unit)
 	if not Network or not Network:is_server() or not alive(victim_unit) then
@@ -1536,9 +1637,16 @@ function Keepers:is_unit_interactable(unit, instigator)
 				or td.required_deployable
 				or td.deployable_consume
 				or td.contour == 'deployable'
-				or self:is_upgrade_forbidden_to_criminal_AI(td.requires_upgrade)
+				or (interaction.tweak_data ~= 'hostage_convert' and self:is_upgrade_forbidden_to_criminal_AI(td.requires_upgrade))
 			then
 				-- qued
+			elseif interaction.tweak_data == 'hostage_convert' then
+				local gstate = managers.groupai and managers.groupai:state()
+				local cur = gstate and gstate.get_amount_enemies_converted_to_criminals and gstate:get_amount_enemies_converted_to_criminals() or 0
+				local mx = math.max(1, tonumber(managers.player and managers.player:upgrade_value('player', 'convert_enemies_max_minions', 0)) or 0)
+				if cur < mx and not self:is_interactable_unit_assigned(unit, instigator) then
+					return true
+				end
 			elseif not self:is_interactable_unit_assigned(unit, instigator) then
 				return true
 			end

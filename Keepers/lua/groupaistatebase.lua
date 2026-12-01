@@ -186,4 +186,12 @@ if Network:is_server() then
 
 		return kpr_original_groupaistatebase_addspecialobjective(self, id, objective_data)
 	end
+
+	local kpr_original_groupaistatebase_update = GroupAIStateBase.update
+	function GroupAIStateBase:update(t, dt)
+		kpr_original_groupaistatebase_update(self, t, dt)
+		if Keepers and Keepers.try_assign_bot_convert_joker then
+			Keepers:try_assign_bot_convert_joker(t)
+		end
+	end
 end
