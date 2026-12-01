@@ -1465,12 +1465,22 @@ function Keepers:get_covered_interactable_units(refresh)
 end
 
 function Keepers:is_interactable_unit_assigned(interactive_unit, instigator)
+	if not alive(interactive_unit) then
+		return false
+	end
+
 	local instigator_key = alive(instigator) and instigator:key()
 	local interactive_unit_key = interactive_unit:key()
-	for ukey, record in pairs(managers.groupai:state()._ai_criminals) do
-		local unit = record.unit
-		if unit:key() ~= instigator_key then
-			local objective = unit:brain():objective()
+	local ai_criminals = managers.groupai and managers.groupai:state() and managers.groupai:state()._ai_criminals
+	if not ai_criminals then
+		return false
+	end
+
+	for ukey, record in pairs(ai_criminals) do
+		local unit = record and record.unit
+		if alive(unit) and unit:key() ~= instigator_key then
+			local brain = unit.brain and unit:brain()
+			local objective = brain and type(brain.objective) == 'function' and brain:objective()
 			while objective do
 				if alive(objective.interactive_unit) and objective.interactive_unit:key() == interactive_unit_key then
 					return true
