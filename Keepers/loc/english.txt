@@ -64,8 +64,18 @@
 
 	"kpr_keybind_hostage_control_title" : "Keybind: Hostage Control",
 	"kpr_keybind_hostage_control_desc"  : "Toggle Hostage Control mode. In Stealth, bots mask up, run to your side, and intimidate/tie nearby civilians.",
+	"kpr_keybind_hostage_control_style_title" : "Keybind: Hostage Control Style",
+	"kpr_keybind_hostage_control_style_desc"  : "Switch between Safe Stealth (only shoots cameras about to spot tied hostages) and Aggressive Control (shoots cameras and guards with silencers).",
 	"kpr_options_hostage_control_mode_title" : "Hostage Control Mode (Stealth)",
 	"kpr_options_hostage_control_mode_desc"  : "When enabled in Stealth, bots mask up, stay by your side, intimidate civilians, and tie hostages using your cable ties.",
+	"kpr_options_hostage_control_style_title" : "Hostage Control Style",
+	"kpr_options_hostage_control_style_desc"  : "Safe Stealth: only shoots cameras that threaten tied civilians. Aggressive: bots with silencers freely destroy cameras and eliminate guards.",
+	"kpr_options_hostage_control_style_stealth" : "Safe Stealth",
+	"kpr_options_hostage_control_style_aggressive" : "Aggressive / Total Control",
 	"kpr_options_hostage_control_loud_auto_title" : "Auto Hostage Control in Loud",
-	"kpr_options_hostage_control_loud_auto_desc"  : "In Loud, bots automatically intimidate standing/alerted civilians and tie downed untied civilians using your cable ties."
+	"kpr_options_hostage_control_loud_auto_desc"  : "In Loud, bots automatically intimidate standing/alerted civilians and tie downed untied civilians using your cable ties.",
+	"kpr_keybind_hc_debug_toggle_title" : "Keybind: Hostage Control Debug",
+	"kpr_keybind_hc_debug_toggle_desc"  : "Toggle live HUD debug overlay and structured log (mods/logs/keepers_hostage_debug.log).",
+	"kpr_options_hc_debug_enabled_title" : "Hostage Control Debug (HUD + Log)",
+	"kpr_options_hc_debug_enabled_desc"  : "Shows live bot states, camera/guard/civilian scan counts, and contour results."
 }

@@ -186,17 +186,70 @@ if Network:is_server() then
 
 		return kpr_original_groupaistatebase_addspecialobjective(self, id, objective_data)
 	end
+end
 
-	local kpr_original_groupaistatebase_update = GroupAIStateBase.update
-	function GroupAIStateBase:update(t, dt)
-		kpr_original_groupaistatebase_update(self, t, dt)
-		if Keepers then
-			if Keepers.try_assign_bot_convert_joker then
-				Keepers:try_assign_bot_convert_joker(t)
+local kpr_mod_path = ModPath
+local bb_modules_loaded = false
+
+local function ensure_bb_modules()
+	if bb_modules_loaded or not Keepers or not kpr_mod_path then
+		return bb_modules_loaded
+	end
+	bb_modules_loaded = true
+	local files = {
+		'lua/bb_hungarian.lua',
+		'lua/bb_marking.lua',
+		'lua/bb_melee.lua',
+		'lua/bb_rescue.lua',
+		'lua/bb_domination.lua',
+		'lua/bb_target_planner.lua',
+	}
+	for _, rel_path in ipairs(files) do
+		local ok, err = pcall(dofile, kpr_mod_path .. rel_path)
+		if not ok and log then
+			log('[Keepers] Failed to load ' .. rel_path .. ': ' .. tostring(err))
+		end
+	end
+	return true
+end
+
+if Keepers then
+	ensure_bb_modules()
+	function Keepers:on_groupai_update(t, dt)
+		if Network and Network:is_server() then
+			ensure_bb_modules()
+			if self.try_assign_bot_convert_joker then
+				self:try_assign_bot_convert_joker(t)
 			end
-			if Keepers.try_assign_bot_hostage_control then
-				Keepers:try_assign_bot_hostage_control(t)
+			if self.try_assign_bot_hostage_control then
+				self:try_assign_bot_hostage_control(t)
+			end
+			if self.try_assign_bot_repair_objectives then
+				self:try_assign_bot_repair_objectives(t)
+			end
+			if self.BBMarking then
+				self.BBMarking:update(t)
+			end
+			if self.BBMelee then
+				self.BBMelee:update(t)
+			end
+			if self.BBRescue then
+				self.BBRescue:update(t)
+			end
+			if self.BBDomination then
+				self.BBDomination:update(t)
+			end
+			if self.BBTargetPlanner then
+				self.BBTargetPlanner:update(t)
 			end
 		end
+	end
+end
+
+local kpr_original_groupaistatebase_update = GroupAIStateBase.update
+function GroupAIStateBase:update(t, dt)
+	kpr_original_groupaistatebase_update(self, t, dt)
+	if Keepers and Keepers.on_groupai_update then
+		Keepers:on_groupai_update(t, dt)
 	end
 end

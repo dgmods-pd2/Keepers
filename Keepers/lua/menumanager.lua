@@ -29,6 +29,8 @@ _G.Keepers = _G.Keepers or {}
 -- on the table below is the real thing.
 Keepers._stub = nil
 Keepers.path = ModPath
+dofile(Keepers.path .. "lua/hostage_modal.lua")
+dofile(Keepers.path .. "lua/debug/hc_debug.lua")
 Keepers.data_path = SavePath .. 'keepers.txt'
 Keepers.enabled = false
 Keepers.clients = {}
@@ -59,7 +61,11 @@ Keepers.settings = {
 	teamais_can_interact = true,
 	faster_but_weaker_while_carrying = true,
 	hostage_control_mode = false,
+	hostage_control_style = 1,
 	hostage_control_loud_auto = true,
+	hc_debug_enabled = false,
+	hc_debug_hud = true,
+	hc_debug_file = true,
 }
 Keepers.icons = {
 	mode_1 = nil,
@@ -241,7 +247,7 @@ function Keepers:get_teamAIs_owned_by_peer(peer_id)
 
 	for _, record in pairs(managers.groupai:state():all_AI_criminals()) do
 		local u = record.unit
-		if alive(u) and u:base().kpr_following_peer_id == peer_id then
+		if alive(u) and (u:base().kpr_following_peer_id == peer_id or (u:base().kpr_following_peer_id == nil and peer_id == 1 and self.settings.hostage_control_mode)) then
 			table.insert(result, u)
 		end
 	end
@@ -511,19 +517,103 @@ end
 Keepers._hostage_control_t = Keepers._hostage_control_t or 0
 Keepers._hostage_shout_t = Keepers._hostage_shout_t or {}
 
+local PLAN_CONTOUR_BY_BOT = {
+	'mark_unit_friendly',
+	'mark_unit_dangerous',
+	'mark_enemy'
+}
+
+local PLAN_COLORS = {
+	Vector3(0.2, 0.85, 1.0),
+	Vector3(1.0, 0.85, 0.15),
+	Vector3(1.0, 0.35, 0.85)
+}
+
+local function _is_player_unmasked(player_unit)
+	local pmov = alive(player_unit) and player_unit:movement()
+	if not pmov then
+		return false
+	end
+	local st = pmov.current_state_name and pmov:current_state_name()
+	if st == 'mask_off' or st == 'clean' then
+		return true
+	end
+	return pmov.cool and pmov:cool() or false
+end
+
+function Keepers:_clear_stealth_plan()
+	if not self._stealth_plan then
+		return
+	end
+	for _, entry in pairs(self._stealth_plan) do
+		if alive(entry.cam) and entry.cam:contour() and entry.cam:contour().remove then
+			pcall(entry.cam:contour().remove, entry.cam:contour(), 'mark_unit')
+		end
+		for _, u in ipairs({ entry.guard, entry.civ }) do
+			if alive(u) and u:contour() and u:contour().remove then
+				pcall(u:contour().remove, u:contour(), 'mark_enemy')
+			end
+		end
+	end
+	self._stealth_plan = nil
+end
+
 function Keepers:on_hostage_control_toggled(enabled)
+	if not enabled then
+		self:_clear_stealth_plan()
+		self._kpr_was_unmasked = false
+		local gstate = managers.groupai and managers.groupai:state()
+		local p_unit = managers.player and managers.player:player_unit()
+		if Network and Network:is_server() and gstate then
+			for _, record in pairs(gstate:all_AI_criminals() or {}) do
+				local bot = record and record.unit
+				local obj = alive(bot) and bot:brain() and bot:brain():objective()
+				if obj and (obj.kpr_hostage_tie or obj.kpr_hostage_approach or obj.kpr_escort_hostage) then
+					if alive(obj.kpr_escort_civ) and obj.kpr_escort_civ:brain() and obj.kpr_escort_civ:anim_data() and obj.kpr_escort_civ:anim_data().stand then
+						pcall(obj.kpr_escort_civ:brain().on_hostage_move_interaction, obj.kpr_escort_civ:brain(), bot, 'stay')
+					end
+					if alive(p_unit) then
+						bot:brain():set_objective({
+							type = 'follow',
+							scan = true,
+							follow_unit = p_unit,
+						})
+					else
+						bot:brain():set_objective(nil)
+					end
+				end
+			end
+		end
+	end
+	local player_unit = managers.player and managers.player:player_unit()
+	local unmasked = enabled and _is_player_unmasked(player_unit)
 	if managers.hud and Utils and Utils:IsInHeist() then
 		local is_pt = SystemInfo and SystemInfo:language():key() == Idstring('portuguese'):key()
+		local is_aggr = (self.settings.hostage_control_style or 1) == 2
 		local text
 		if is_pt then
-			text = enabled and 'Controle de Refens: ATIVADO' or 'Controle de Refens: DESATIVADO'
+			local style_lbl = is_aggr and 'Agressivo' or 'Stealth Seguro'
+			if not enabled then
+				text = 'Controle de Refens: DESATIVADO'
+			elseif unmasked then
+				text = 'Controle de Refens: PLANEJANDO [' .. style_lbl .. '] (ponha a mascara para agir)'
+			else
+				text = 'Controle de Refens: ATIVADO [' .. style_lbl .. ']'
+			end
 		else
-			text = enabled and 'Hostage Control: ON' or 'Hostage Control: OFF'
+			local style_lbl = is_aggr and 'Aggressive' or 'Safe Stealth'
+			if not enabled then
+				text = 'Hostage Control: OFF'
+			elseif unmasked then
+				text = 'Hostage Control: PLANNING [' .. style_lbl .. '] (mask up to execute)'
+			else
+				text = 'Hostage Control: ON [' .. style_lbl .. ']'
+			end
 		end
 		managers.hud:show_hint({ text = text })
 	end
 
-	if not enabled or not Network or not Network:is_server() or not Utils or not Utils:IsInHeist() then
+	if not enabled or unmasked or not Network or not Network:is_server() or not Utils or not Utils:IsInHeist() then
 		return
 	end
 
@@ -532,7 +622,6 @@ function Keepers:on_hostage_control_toggled(enabled)
 		return
 	end
 
-	local player_unit = managers.player and managers.player:player_unit()
 	if not alive(player_unit) then
 		return
 	end
@@ -573,6 +662,763 @@ function Keepers:on_hostage_control_toggled(enabled)
 	end
 end
 
+Keepers._kpr_titan_cams = Keepers._kpr_titan_cams or {}
+Keepers._kpr_titan_warn_t = Keepers._kpr_titan_warn_t or {}
+Keepers._kpr_cam_shot_t = Keepers._kpr_cam_shot_t or {}
+Keepers._kpr_guard_shot_t = Keepers._kpr_guard_shot_t or {}
+Keepers._kpr_target_spot_t = Keepers._kpr_target_spot_t or {}
+
+local function _weapon_unit_is_silenced(wunit)
+	local wbase = alive(wunit) and wunit:base()
+	if not wbase then
+		return false
+	end
+	if wbase._silencer then
+		return true
+	end
+	if wbase._factory_id and wbase._blueprint and managers.weapon_factory and managers.weapon_factory.has_perk then
+		if managers.weapon_factory:has_perk('silencer', wbase._factory_id, wbase._blueprint) then
+			return true
+		end
+	end
+	local non_npc_id = wbase.non_npc_name_id and wbase:non_npc_name_id()
+	local td = non_npc_id and tweak_data.weapon and tweak_data.weapon[non_npc_id]
+	return td and td.has_suppressor == true or false
+end
+
+local function _bot_has_silencer(bot)
+	local inv = alive(bot) and bot:inventory()
+	if not inv then
+		return false
+	end
+	if inv.equipped_unit and _weapon_unit_is_silenced(inv:equipped_unit()) then
+		return true
+	end
+	if inv.available_selections then
+		for _, sel in pairs(inv:available_selections() or {}) do
+			if sel and _weapon_unit_is_silenced(sel.unit) then
+				return true
+			end
+		end
+	end
+	return false
+end
+
+local function _fire_bot_silenced_shot(bot, target_pos, target_unit, damage)
+	local inv = alive(bot) and bot:inventory()
+	local wunit = inv and inv.equipped_unit and inv:equipped_unit()
+	if not alive(wunit) or not InstantBulletBase then
+		return false
+	end
+	local mov = bot:movement()
+	local from = (mov and mov.m_head_pos and mov:m_head_pos()) or (bot:position() + Vector3(0, 0, 145))
+	local delta = target_pos - from
+	local dist = delta:length()
+	if dist < 20 then
+		return false
+	end
+	local dir = delta:normalized()
+	local mask = managers.slot and managers.slot:get_mask('bullet_impact_targets')
+	if not mask then
+		return false
+	end
+	local col_ray = World:raycast('ray', from, target_pos + dir * 40, 'slot_mask', mask, 'ignore_unit', { bot })
+	if not col_ray or col_ray.unit ~= target_unit then
+		return false
+	end
+
+	-- Do NOT call fire_blank on NPC weapons in stealth: NPC fire_blank emits loud alert_events!
+	local ok = pcall(InstantBulletBase.on_collision, InstantBulletBase, col_ray, wunit, bot, damage or 150, false, true)
+	return ok
+end
+
+local function _has_world_los(from_pos, to_pos)
+	local dist = mvec3_dis(from_pos, to_pos)
+	if dist < 20 then
+		return true
+	end
+	local mask = managers.slot and managers.slot:get_mask('world_geometry')
+	if not mask then
+		return true
+	end
+	local ray = World:raycast('ray', from_pos, to_pos, 'slot_mask', mask)
+	return not ray or ray.distance >= dist * 0.85
+end
+
+local function _camera_threatens_tied_civs(cam_unit, cam_base, tied_civs)
+	if #tied_civs == 0 then
+		return false
+	end
+	local detected = cam_base._detected_attention_objects
+	if type(detected) == 'table' then
+		for _, att in pairs(detected) do
+			local u = att and att.unit
+			local ubrain = alive(u) and u:brain()
+			if ubrain and ubrain.is_tied and ubrain:is_tied() then
+				return true
+			end
+		end
+	end
+
+	local cam_pos = cam_base._pos or (cam_base.get_mark_check_position and cam_base:get_mark_check_position(Vector3())) or cam_unit:position()
+	local cam_fwd = cam_base._look_fwd or cam_unit:rotation():y()
+	local max_range = cam_base._range or 1800
+	local half_fov = ((cam_base._cone_angle or 60) * 0.5) + 18
+
+	for _, civ in ipairs(tied_civs) do
+		if alive(civ) then
+			local cpos = civ:position() + Vector3(0, 0, 50)
+			local delta = cpos - cam_pos
+			local dis = delta:length()
+			if dis <= max_range and dis > 10 then
+				local ang = mvector3.angle(cam_fwd, delta:normalized())
+				if ang <= half_fov and _has_world_los(cam_pos, cpos) then
+					return true
+				end
+			end
+		end
+	end
+	return false
+end
+
+function Keepers:_warn_titan_cam_near_hostage(ckey, now)
+	local last = self._kpr_titan_warn_t[ckey] or 0
+	if now < last then
+		last = 0
+	end
+	if (now - last) < 15 then
+		return
+	end
+	self._kpr_titan_warn_t[ckey] = now
+	if managers.hud then
+		managers.hud:show_hint({ text = "Camera Titan detectada perto de refem! Use Loop/ECM ou mova o refem." })
+	end
+end
+
+Keepers._kpr_cam_hits = Keepers._kpr_cam_hits or {}
+
+local function _get_camera_destructible_body(cam)
+	if not alive(cam) or not cam.num_bodies then
+		return nil
+	end
+	for i = 0, cam:num_bodies() - 1 do
+		local body = cam:body(i)
+		local dmg_ext = body and body:extension() and body:extension().damage
+		if dmg_ext and dmg_ext.endurance_exists and dmg_ext:endurance_exists('bullet') then
+			return body
+		end
+	end
+	return nil
+end
+
+local function _find_camera_ray(bot, cam, cam_base, ignore_units)
+	local mov = bot:movement()
+	local from = (mov and mov.m_head_pos and mov:m_head_pos()) or (bot:position() + Vector3(0, 0, 145))
+	local vis_mask = managers.slot and (managers.slot:get_mask('AI_visibility') or managers.slot:get_mask('world_geometry'))
+	if not vis_mask then
+		return nil, nil
+	end
+	local pos = (cam_base.get_mark_check_position and cam_base:get_mark_check_position(Vector3())) or cam_base._pos or cam:position()
+	if not pos then
+		return nil, nil
+	end
+	local delta = pos - from
+	local dist = delta:length()
+	if dist < 20 or dist > 2800 then
+		return nil, nil
+	end
+	local dir = delta:normalized()
+	local block_ray = World:raycast('ray', from, pos, 'slot_mask', vis_mask, 'ignore_unit', ignore_units or { bot, cam })
+	if block_ray and block_ray.unit ~= cam and block_ray.distance < dist - 40 then
+		return nil, nil
+	end
+	return {
+		unit = cam,
+		position = pos,
+		normal = -dir,
+		ray = dir,
+		distance = dist
+	}, pos
+end
+
+local function _bot_can_hit_camera(bot, cam, cam_pos)
+	local cbase = alive(cam) and cam:base()
+	if not cbase then
+		return false
+	end
+	local ray = _find_camera_ray(bot, cam, cbase, { bot })
+	return ray ~= nil
+end
+
+function Keepers:_try_bot_shoot_cameras(bots, is_stealth, aggressive, tied_civs, now)
+	if not SecurityCamera or not SecurityCamera.cameras then
+		return
+	end
+	local silenced_bots = {}
+	for _, bot in ipairs(bots) do
+		if alive(bot) and _bot_has_silencer(bot) then
+			local mask_t = bot:base() and bot:base()._kpr_mask_up_t
+			if mask_t and now < mask_t then
+				mask_t = 0
+			end
+			if not mask_t or (now - mask_t) >= 0.85 then
+				local last_t = self._kpr_cam_shot_t[bot:key()] or 0
+				if now < last_t then
+					last_t = 0
+				end
+				if (now - last_t) >= 1.25 then
+					table.insert(silenced_bots, bot)
+				end
+			end
+		end
+	end
+
+	for _, cam in ipairs(SecurityCamera.cameras) do
+		local cbase = alive(cam) and cam:base()
+		if cbase and not cbase._destroyed and cbase._detection_interval then
+			local ckey = cam:key()
+			if self._kpr_titan_cams[ckey] then
+				if is_stealth and _camera_threatens_tied_civs(cam, cbase, tied_civs) then
+					self:_warn_titan_cam_near_hostage(ckey, now)
+				end
+			elseif #silenced_bots > 0 then
+				local destructible_body = _get_camera_destructible_body(cam)
+				if not destructible_body then
+					self._kpr_titan_cams[ckey] = true
+					if cam:contour() then
+						cam:contour():add("mark_unit", true)
+					end
+					if is_stealth and _camera_threatens_tied_civs(cam, cbase, tied_civs) then
+						self:_warn_titan_cam_near_hostage(ckey, now)
+					end
+				else
+					local should_shoot = aggressive or (is_stealth and _camera_threatens_tied_civs(cam, cbase, tied_civs))
+					if should_shoot then
+						local cam_pos = (cbase.get_mark_check_position and cbase:get_mark_check_position(Vector3())) or cbase._pos or cam:position()
+						local ignore_all = { }
+						for _, b in ipairs(bots) do
+							if alive(b) then
+								table.insert(ignore_all, b)
+							end
+						end
+						local p_unit = managers.player and managers.player:player_unit()
+						if alive(p_unit) then
+							table.insert(ignore_all, p_unit)
+						end
+						local best_bot, best_idx, best_ray
+						local best_dis = 2600
+						for idx, bot in ipairs(silenced_bots) do
+							local mov = bot:movement()
+							local bhead = (mov and mov.m_head_pos and mov:m_head_pos()) or (bot:position() + Vector3(0, 0, 145))
+							local dis = mvec3_dis(bhead, cam_pos)
+							if dis <= best_dis then
+								local ray = _find_camera_ray(bot, cam, cbase, ignore_all)
+								if ray then
+									best_dis = dis
+									best_bot = bot
+									best_idx = idx
+									best_ray = ray
+								end
+							end
+						end
+						if alive(best_bot) and best_ray then
+							local spot_key = 'cam_' .. tostring(ckey)
+							local spot_t = self._kpr_target_spot_t[spot_key]
+							if not spot_t or now < spot_t then
+								self._kpr_target_spot_t[spot_key] = now
+							elseif (now - spot_t) >= 0.55 then
+								self._kpr_cam_shot_t[best_bot:key()] = now
+								best_ray.body = destructible_body
+								local wunit = best_bot:inventory() and best_bot:inventory():equipped_unit()
+								local hit_ok = alive(wunit) and InstantBulletBase and pcall(InstantBulletBase.on_collision, InstantBulletBase, best_ray, wunit, best_bot, 10, false, true)
+								if alive(cam) and cbase and not cbase._destroyed and destructible_body:extension() and destructible_body:extension().damage then
+									pcall(destructible_body:extension().damage.damage_bullet, destructible_body:extension().damage, best_bot, best_ray.normal, best_ray.position, best_ray.ray, 10)
+								end
+								if self.HCDebug and self.HCDebug:is_enabled() then
+									self.HCDebug:event('EXEC', string.format('Cam shot ok=%s destr=%s', tostring(hit_ok), tostring(cbase._destroyed)), 'cam_' .. tostring(ckey))
+								end
+								if hit_ok and alive(cam) and cbase and not cbase._destroyed then
+									self._kpr_cam_hits[ckey] = (self._kpr_cam_hits[ckey] or 0) + 1
+									if self._kpr_cam_hits[ckey] >= 2 then
+										self._kpr_titan_cams[ckey] = true
+										if cam:contour() then
+											cam:contour():add("mark_unit", true)
+										end
+										if is_stealth and _camera_threatens_tied_civs(cam, cbase, tied_civs) then
+											self:_warn_titan_cam_near_hostage(ckey, now)
+										end
+									end
+								end
+								table.remove(silenced_bots, best_idx)
+							end
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+function Keepers:_try_bot_shoot_guards_aggressive(bots, player_unit, now)
+	local silenced_bots = {}
+	for _, bot in ipairs(bots) do
+		if alive(bot) and _bot_has_silencer(bot) then
+			local mask_t = bot:base() and bot:base()._kpr_mask_up_t
+			if mask_t and now < mask_t then
+				mask_t = 0
+			end
+			if not mask_t or (now - mask_t) >= 0.85 then
+				local last_t = self._kpr_guard_shot_t[bot:key()] or 0
+				if now < last_t then
+					last_t = 0
+				end
+				if (now - last_t) >= 1.15 then
+					table.insert(silenced_bots, bot)
+				end
+			end
+		end
+	end
+	if #silenced_bots == 0 then
+		return
+	end
+
+	local gstate = managers.groupai and managers.groupai:state()
+	local bluffs_used = gstate and gstate.get_nr_successful_alarm_pager_bluffs and gstate:get_nr_successful_alarm_pager_bluffs() or 0
+	local active_pagers = 0
+	for _, int_unit in ipairs(managers.interaction and managers.interaction._interactive_units or {}) do
+		local inter = alive(int_unit) and int_unit:interaction()
+		if inter and inter.tweak_data == 'corpse_alarm_pager' and inter:active() and not inter:disabled() then
+			active_pagers = active_pagers + 1
+		end
+	end
+	local can_kill_unalerted = (bluffs_used + active_pagers) < 4
+
+	local enemies = managers.enemy and managers.enemy:all_enemies() or {}
+	for _, edata in pairs(enemies) do
+		if #silenced_bots == 0 then
+			break
+		end
+		local eu = edata and edata.unit
+		if alive(eu) and eu:character_damage() and not eu:character_damage():dead() then
+			local ebrain = eu:brain()
+			local eanim = eu:anim_data()
+			local emov = eu:movement()
+			local is_hostage = (ebrain and ebrain.is_hostage and ebrain:is_hostage()) or (eanim and eanim.hands_tied)
+			if not is_hostage then
+				local alerted = emov and emov.cool and not emov:cool()
+				local near_player = alive(player_unit) and mvec3_dis(player_unit:position(), eu:position()) <= 1600
+				local near_any_bot = false
+				for _, b in ipairs(silenced_bots) do
+					if mvec3_dis(b:position(), eu:position()) <= 1400 then
+						near_any_bot = true
+						break
+					end
+				end
+				if alerted or ((near_player or near_any_bot) and can_kill_unalerted) then
+					local epos = (emov and emov.m_head_pos and emov:m_head_pos()) or (eu:position() + Vector3(0, 0, 145))
+					local best_bot, best_idx
+					local best_dis = 1800
+					for idx, bot in ipairs(silenced_bots) do
+						local bmov = bot:movement()
+						local bhead = (bmov and bmov.m_head_pos and bmov:m_head_pos()) or (bot:position() + Vector3(0, 0, 145))
+						local dis = mvec3_dis(bhead, epos)
+						if dis <= best_dis and _has_world_los(bhead, epos) then
+							best_dis = dis
+							best_bot = bot
+							best_idx = idx
+						end
+					end
+					if alive(best_bot) then
+						local spot_key = 'grd_' .. tostring(eu:key())
+						local spot_t = self._kpr_target_spot_t[spot_key]
+						if not spot_t or now < spot_t then
+							self._kpr_target_spot_t[spot_key] = now
+						elseif (now - spot_t) >= 0.50 then
+							self._kpr_guard_shot_t[best_bot:key()] = now
+							local wunit = best_bot:inventory() and best_bot:inventory():equipped_unit()
+							local wbase = alive(wunit) and wunit:base()
+							local dmg = (wbase and wbase._damage) or 150
+							local ok_g = _fire_bot_silenced_shot(best_bot, epos, eu, dmg)
+							if ok_g and not alerted then
+								active_pagers = active_pagers + 1
+								can_kill_unalerted = (bluffs_used + active_pagers) < 4
+							end
+							if self.HCDebug and self.HCDebug:is_enabled() then
+								self.HCDebug:event('EXEC', string.format('Guard shot ok=%s', tostring(ok_g)), 'grd_' .. tostring(eu:key()))
+							end
+							table.remove(silenced_bots, best_idx)
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+function Keepers:_try_bot_answer_pagers(free_bots, player_unit, peer_id)
+	if #free_bots == 0 or not managers.interaction then
+		return
+	end
+	for _, int_unit in ipairs(managers.interaction._interactive_units or {}) do
+		if #free_bots == 0 then
+			break
+		end
+		if alive(int_unit) then
+			local inter = int_unit:interaction()
+			if inter and inter.tweak_data == 'corpse_alarm_pager' and inter:active() and not inter:disabled() and not inter._in_progress and not self:is_interactable_unit_assigned(int_unit) then
+				local ppos = inter:interact_position() or int_unit:position()
+				local best_bot, best_idx
+				local best_dis = 2500
+				for idx, bot in ipairs(free_bots) do
+					local dis = mvec3_dis(bot:position(), ppos)
+					if dis <= best_dis then
+						best_dis = dis
+						best_bot = bot
+						best_idx = idx
+					end
+				end
+				if alive(best_bot) then
+					local so = self:get_special_objective(best_bot, false, nil, nil, int_unit)
+					if so then
+						so.kpr_pager_answer = true
+						so.kpr_ordered_by_peer_id = peer_id
+						so.haste = 'run'
+						if alive(player_unit) then
+							local tail = so
+							while tail.followup_objective do
+								tail = tail.followup_objective
+							end
+							if tail.type ~= 'follow' then
+								tail.followup_objective = {
+									type = 'follow',
+									scan = true,
+									follow_unit = player_unit,
+								}
+							end
+						end
+						best_bot:brain():set_objective(so)
+						table.remove(free_bots, best_idx)
+						if self.HCDebug and self.HCDebug:is_enabled() then
+							self.HCDebug:event('EXEC', 'Bot indo responder pager: ' .. tostring(int_unit:key()))
+						end
+					end
+				end
+			end
+		end
+	end
+end
+
+local function _apply_plan_contour(unit, contour_id, color, now, refresh_map, refresh_interval)
+	if not alive(unit) or not unit:contour() then
+		return
+	end
+	local ukey = unit:key()
+	local last_t = refresh_map[ukey]
+	if last_t and (now - last_t) < refresh_interval then
+		return
+	end
+	refresh_map[ukey] = now
+	local ok, err = pcall(unit:contour().add, unit:contour(), contour_id, false, 1, color)
+	if not ok and Keepers.HCDebug then
+		Keepers.HCDebug:event('ERR', 'contour add failed: ' .. tostring(err), 'cnt_' .. tostring(ukey))
+	end
+end
+
+local function _remove_plan_contour(unit, contour_id, refresh_map)
+	if alive(unit) and refresh_map then
+		refresh_map[unit:key()] = nil
+	end
+	if alive(unit) and unit:contour() and unit:contour().remove then
+		pcall(unit:contour().remove, unit:contour(), contour_id)
+	end
+end
+
+function Keepers:_plan_coordinated_stealth_targets(bots, civilians, aggressive, now)
+	local t_now = now or (TimerManager and TimerManager:game():time()) or 0
+	self._stealth_plan = self._stealth_plan or {}
+	self._plan_contour_t = self._plan_contour_t or {}
+
+	local ignore_all = {}
+	for _, b in ipairs(bots) do
+		if alive(b) then
+			table.insert(ignore_all, b)
+		end
+	end
+	local p_unit = managers.player and managers.player:player_unit()
+	if alive(p_unit) then
+		table.insert(ignore_all, p_unit)
+	end
+
+	local claimed = {}
+	local new_plan = {}
+	local new_cams, new_chars = {}, {}
+	local enemies = managers.enemy and managers.enemy:all_enemies() or {}
+	local mask = managers.slot and managers.slot:get_mask('bullet_impact_targets')
+
+	local cam_tot, cam_act, cam_titan, cam_los = 0, 0, 0, 0
+	if SecurityCamera and SecurityCamera.cameras then
+		for _, cam in ipairs(SecurityCamera.cameras) do
+			if alive(cam) then
+				cam_tot = cam_tot + 1
+				local cbase = cam:base()
+				if cbase and not cbase._destroyed and cbase._detection_interval then
+					cam_act = cam_act + 1
+					if self._kpr_titan_cams[cam:key()] or not _get_camera_destructible_body(cam) then
+						cam_titan = cam_titan + 1
+					end
+				end
+			end
+		end
+	end
+
+	local guard_tot, guard_los = 0, 0
+	for _, edata in pairs(enemies) do
+		if alive(edata and edata.unit) and edata.unit:character_damage() and not edata.unit:character_damage():dead() then
+			guard_tot = guard_tot + 1
+		end
+	end
+
+	local civ_tot, civ_tied, civ_inter = 0, 0, 0
+	for _, cdata in pairs(civilians) do
+		local civ = cdata and cdata.unit
+		if alive(civ) then
+			civ_tot = civ_tot + 1
+			local cbrain = civ:brain()
+			local cinter = civ:interaction()
+			if cbrain and cbrain.is_tied and cbrain:is_tied() then
+				civ_tied = civ_tied + 1
+			elseif cinter and cinter.tweak_data == 'intimidate' and cinter:active() then
+				civ_inter = civ_inter + 1
+			end
+		end
+	end
+
+	for idx, bot in ipairs(bots) do
+		if alive(bot) then
+			local mov = bot:movement()
+			local bhead = (mov and mov.m_head_pos and mov:m_head_pos()) or (bot:position() + Vector3(0, 0, 145))
+			local has_sil = _bot_has_silencer(bot)
+			local p_col = PLAN_COLORS[idx] or PLAN_COLORS[1]
+			local plan = { idx = idx, bot = bot }
+
+			-- 1) Planned Camera (if bot has silencer & LOS)
+			if has_sil and SecurityCamera and SecurityCamera.cameras then
+				local best_cam, best_cam_dis = nil, 2600
+				for _, cam in ipairs(SecurityCamera.cameras) do
+					local cbase = alive(cam) and cam:base()
+					if cbase and not cbase._destroyed and cbase._detection_interval and not self._kpr_titan_cams[cam:key()] and not claimed[cam:key()] then
+						if aggressive or mvec3_dis(bhead, cam:position()) <= 2000 then
+							local cam_pos = (cbase.get_mark_check_position and cbase:get_mark_check_position(Vector3())) or cbase._pos or cam:position()
+							local dis = mvec3_dis(bhead, cam_pos)
+							if dis <= best_cam_dis and _find_camera_ray(bot, cam, cbase, ignore_all) then
+								cam_los = cam_los + 1
+								best_cam_dis = dis
+								best_cam = cam
+							end
+						end
+					end
+				end
+				if alive(best_cam) then
+					claimed[best_cam:key()] = true
+					plan.cam = best_cam
+					new_cams[best_cam:key()] = p_col
+				end
+			end
+
+			-- 2) Planned Guard (Aggressive mode only, silenced LOS)
+			if aggressive and has_sil and mask then
+				local best_guard, best_g_dis = nil, 2200
+				for _, edata in pairs(enemies) do
+					local eu = edata and edata.unit
+					if alive(eu) and not claimed[eu:key()] and eu:character_damage() and not eu:character_damage():dead() then
+						local ebrain = eu:brain()
+						local eanim = eu:anim_data()
+						if not (ebrain and ebrain.is_hostage and ebrain:is_hostage()) and not (eanim and eanim.hands_tied) then
+							local emov = eu:movement()
+							local epos = (emov and emov.m_head_pos and emov:m_head_pos()) or (eu:position() + Vector3(0, 0, 145))
+							local dis = mvec3_dis(bhead, epos)
+							if dis <= best_g_dis then
+								local ray = World:raycast('ray', bhead, epos + (epos - bhead):normalized() * 30, 'slot_mask', mask, 'ignore_unit', ignore_all)
+								if ray and ray.unit == eu then
+									guard_los = guard_los + 1
+									best_g_dis = dis
+									best_guard = eu
+								end
+							end
+						end
+					end
+				end
+				if alive(best_guard) then
+					claimed[best_guard:key()] = true
+					plan.guard = best_guard
+					new_chars[best_guard:key()] = p_col
+				end
+			end
+
+			-- 3) Planned Civilian to intimidate
+			local best_civ, best_c_dis = nil, 2500
+			for ckey, civ_data in pairs(civilians) do
+				local civ = civ_data and civ_data.unit
+				if alive(civ) and not claimed[ckey] then
+					local cbrain = civ:brain()
+					local canim = civ:anim_data()
+					local cinter = civ:interaction()
+					local already_down = (canim and canim.drop) or (cinter and cinter:active())
+					if cbrain and not (cbrain.is_tied and cbrain:is_tied()) and not already_down then
+						local dis = mvec3_dis(bot:position(), civ:position())
+						if dis <= best_c_dis then
+							best_c_dis = dis
+							best_civ = civ
+						end
+					end
+				end
+			end
+			if alive(best_civ) then
+				claimed[best_civ:key()] = true
+				plan.civ = best_civ
+				new_chars[best_civ:key()] = p_col
+			end
+
+			new_plan[idx] = plan
+			if Keepers.HCDebug then
+				Keepers.HCDebug:record_plan({
+					idx = idx,
+					cam = alive(plan.cam) and tostring(plan.cam:key()) or nil,
+					guard = alive(plan.guard) and tostring(plan.guard:key()) or nil,
+					civ = alive(plan.civ) and tostring(plan.civ:key()) or nil,
+				})
+			end
+		end
+	end
+
+	-- Diff-based contour update: remove ONLY dropped targets, never remove+add in the same frame!
+	for _, old_entry in pairs(self._stealth_plan) do
+		if alive(old_entry.cam) and not new_cams[old_entry.cam:key()] then
+			_remove_plan_contour(old_entry.cam, 'mark_unit', self._plan_contour_t)
+		end
+		if alive(old_entry.guard) and not new_chars[old_entry.guard:key()] then
+			_remove_plan_contour(old_entry.guard, 'mark_enemy', self._plan_contour_t)
+		end
+		if alive(old_entry.civ) and not new_chars[old_entry.civ:key()] then
+			_remove_plan_contour(old_entry.civ, 'mark_enemy', self._plan_contour_t)
+		end
+	end
+
+	for _, entry in pairs(new_plan) do
+		local p_col = PLAN_COLORS[entry.idx] or PLAN_COLORS[1]
+		if alive(entry.cam) then
+			_apply_plan_contour(entry.cam, 'mark_unit', p_col, t_now, self._plan_contour_t, 3.5)
+		end
+		if alive(entry.guard) then
+			_apply_plan_contour(entry.guard, 'mark_enemy', p_col, t_now, self._plan_contour_t, 10.0)
+		end
+		if alive(entry.civ) then
+			_apply_plan_contour(entry.civ, 'mark_enemy', p_col, t_now, self._plan_contour_t, 10.0)
+		end
+	end
+
+	self._stealth_plan = new_plan
+
+	if Keepers.HCDebug then
+		Keepers.HCDebug:record_scan({
+			cams_tot = cam_tot,
+			cams_act = cam_act,
+			cams_titan = cam_titan,
+			cams_los = cam_los,
+			guards_tot = guard_tot,
+			guards_los = guard_los,
+			civs_tot = civ_tot,
+			civs_tied = civ_tied,
+			civs_inter = civ_inter,
+			ties_left = self:_get_cable_ties_left()
+		})
+	end
+end
+
+function Keepers:_execute_stealth_plan(aggressive, now)
+	if not self._stealth_plan then
+		return
+	end
+	local plan_list = self._stealth_plan
+	self:_clear_stealth_plan()
+
+	local bot_idx = 0
+	for _, entry in pairs(plan_list) do
+		local bot = entry.bot
+		if alive(bot) then
+			bot_idx = bot_idx + 1
+			local delay = 0.55 + (bot_idx - 1) * 0.45
+			local bkey = tostring(bot:key())
+
+			if alive(entry.civ) then
+				local civ = entry.civ
+				DelayedCalls:Add('DelayedModKPR_StealthCiv_' .. bkey, delay, function()
+					local gstate = managers.groupai and managers.groupai:state()
+					if not alive(bot) or not (gstate and gstate:whisper_mode()) then
+						return
+					end
+					if alive(civ) and civ:brain() and civ:brain().on_intimidated and not (civ:character_damage() and civ:character_damage():dead()) then
+						local t_now = (TimerManager and TimerManager:game():time()) or 0
+						self._hostage_shout_t[civ:key()] = t_now
+						if bot:sound() then
+							bot:sound():say('f02x_sin', true)
+						end
+						civ:brain():on_intimidated(1, bot)
+					end
+				end)
+			end
+
+			local has_guard = aggressive and alive(entry.guard) and _bot_has_silencer(bot) and entry.guard:character_damage() and not entry.guard:character_damage():dead()
+			if has_guard then
+				local guard = entry.guard
+				DelayedCalls:Add('DelayedModKPR_StealthGuard_' .. bkey, delay + 0.35, function()
+					local gstate = managers.groupai and managers.groupai:state()
+					if not alive(bot) or not (gstate and gstate:whisper_mode()) or not _bot_has_silencer(bot) then
+						return
+					end
+					if alive(guard) and guard:character_damage() and not guard:character_damage():dead() then
+						local t_now = (TimerManager and TimerManager:game():time()) or 0
+						local emov = guard:movement()
+						local epos = (emov and emov.m_head_pos and emov:m_head_pos()) or (guard:position() + Vector3(0, 0, 145))
+						local wunit = bot:inventory() and bot:inventory():equipped_unit()
+						local wbase = alive(wunit) and wunit:base()
+						local dmg = (wbase and wbase._damage) or 150
+						self._kpr_guard_shot_t[bot:key()] = t_now
+						_fire_bot_silenced_shot(bot, epos, guard, dmg)
+					end
+				end)
+			end
+
+			if alive(entry.cam) and _bot_has_silencer(bot) then
+				local cam = entry.cam
+				local cam_delay = delay + (has_guard and 1.15 or 0.35)
+				DelayedCalls:Add('DelayedModKPR_StealthCam_' .. bkey, cam_delay, function()
+					local gstate = managers.groupai and managers.groupai:state()
+					if not alive(bot) or not (gstate and gstate:whisper_mode()) or not _bot_has_silencer(bot) then
+						return
+					end
+					if alive(cam) then
+						local cbase = cam:base()
+						local dbody = _get_camera_destructible_body(cam)
+						if cbase and not cbase._destroyed and dbody then
+							local ray = _find_camera_ray(bot, cam, cbase, { bot })
+							if ray then
+								ray.body = dbody
+								local wunit = bot:inventory() and bot:inventory():equipped_unit()
+								if alive(wunit) and InstantBulletBase then
+									local t_now = (TimerManager and TimerManager:game():time()) or 0
+									self._kpr_cam_shot_t[bot:key()] = t_now
+									pcall(InstantBulletBase.on_collision, InstantBulletBase, ray, wunit, bot, 10, false, true)
+								end
+							end
+						end
+					end
+				end)
+			end
+		end
+	end
+end
+
 function Keepers:try_assign_bot_hostage_control(t)
 	if not Network or not Network:is_server() then
 		return
@@ -592,50 +1438,177 @@ function Keepers:try_assign_bot_hostage_control(t)
 		end
 	end
 
+	local dbg = Keepers.HCDebug
+	local dbg_on = dbg and dbg:is_enabled()
+	if dbg_on then
+		dbg:begin_tick(now)
+	end
+
 	local gstate = managers.groupai and managers.groupai:state()
 	if not gstate or self:any_player_needs_revive() then
+		if dbg_on then
+			dbg:record_gate({ pass = false, reason = not gstate and 'no_gstate' or 'needs_revive' })
+			dbg:end_tick(now)
+		end
 		return
 	end
 
 	local is_stealth = gstate:whisper_mode()
 	if is_stealth then
 		if not self.settings.hostage_control_mode then
+			if dbg_on then
+				dbg:record_gate({ whisper = true, mode = false, style = self.settings.hostage_control_style, pass = false, reason = 'hc_mode_off' })
+				dbg:end_tick(now)
+			end
 			return
 		end
 	else
 		if not self.settings.hostage_control_loud_auto and not self.settings.hostage_control_mode then
+			if dbg_on then
+				dbg:record_gate({ whisper = false, mode = false, style = self.settings.hostage_control_style, pass = false, reason = 'loud_auto_off' })
+				dbg:end_tick(now)
+			end
 			return
 		end
 	end
 
 	local player_unit = managers.player and managers.player:player_unit()
 	local peer_id = managers.network and managers.network:session() and managers.network:session():local_peer():id() or 1
-	local can_mask_in_stealth = is_stealth and self.settings.hostage_control_mode and alive(player_unit)
+	local player_unmasked = is_stealth and self.settings.hostage_control_mode and _is_player_unmasked(player_unit)
+	local can_mask_in_stealth = is_stealth and self.settings.hostage_control_mode and alive(player_unit) and not player_unmasked
+
+	if dbg_on then
+		dbg:record_gate({
+			whisper = is_stealth,
+			mode = self.settings.hostage_control_mode,
+			style = self.settings.hostage_control_style or 1,
+			unmasked = player_unmasked,
+			revive = false,
+			pass = true,
+			reason = player_unmasked and 'casing_plan' or 'active'
+		})
+	end
+
+	local civilians = managers.enemy and managers.enemy:all_civilians() or {}
+	local aggressive = (self.settings.hostage_control_style or 1) == 2
+
+	-- Casing mode: keep bots unmasked, follow player gently, and highlight coordinated targets per bot
+	if player_unmasked then
+		self._kpr_was_unmasked = true
+		local plan_bots = {}
+		for _, record in pairs(gstate:all_AI_criminals() or {}) do
+			local bot = record and record.unit
+			local ucd = alive(bot) and bot:character_damage()
+			if alive(bot) and ucd and not (ucd.need_revive and ucd:need_revive()) and not (ucd.arrested and ucd:arrested()) and not (ucd.dead and ucd:dead()) then
+				table.insert(plan_bots, bot)
+				if dbg_on then
+					local inv = bot:inventory()
+					local eq = inv and inv.equipped_unit and inv:equipped_unit()
+					local eqb = alive(eq) and eq:base()
+					local mov = bot:movement()
+					dbg:record_bot({
+						name = (managers.criminals and managers.criminals:character_name_by_unit(bot)) or 'bot',
+						cool = mov and mov.cool and mov:cool(),
+						keeper = bot:base().kpr_is_keeper == true,
+						awaken = bot:base().kpr_awaken,
+						can_chg = self:can_change_state(bot),
+						sil = _bot_has_silencer(bot),
+						weapon = eqb and eqb._factory_id or (eqb and eqb._name_id) or 'holstered'
+					})
+				end
+				if alive(player_unit) and not bot:base().kpr_is_keeper and self:can_change_state(bot) then
+					local obj = bot:brain() and bot:brain():objective()
+					if mvec3_dis(bot:position(), player_unit:position()) > 600 and (not obj or obj.type ~= 'follow' or obj.follow_unit ~= player_unit) then
+						bot:brain():set_objective({
+							type = 'follow',
+							scan = true,
+							haste = 'walk',
+							follow_unit = player_unit,
+						})
+					end
+				end
+			end
+		end
+		if #plan_bots > 0 then
+			self:_plan_coordinated_stealth_targets(plan_bots, civilians, aggressive, now)
+		end
+		if dbg_on then
+			dbg:end_tick(now)
+		end
+		return
+	end
+
+	local just_masked_up = self._kpr_was_unmasked == true
+	self._kpr_was_unmasked = false
 
 	local inflight_ties = 0
 	local free_bots = {}
+	local all_bots = {}
 	for _, record in pairs(gstate:all_AI_criminals() or {}) do
 		local bot = record and record.unit
 		local ucd = alive(bot) and bot:character_damage()
 		if alive(bot) and ucd and not (ucd.need_revive and ucd:need_revive()) and not (ucd.arrested and ucd:arrested()) and not (ucd.dead and ucd:dead()) then
+			table.insert(all_bots, bot)
 			local cc_busy = CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]
 			if is_stealth and can_mask_in_stealth then
 				bot:base().kpr_awaken = 2
-				local mov = bot:movement()
-				if mov and (not mov.cool or mov:cool()) then
-					if mov._switch_to_not_cool then
-						mov:_switch_to_not_cool(true)
-					elseif mov.set_cool then
-						mov:set_cool(false)
-					end
-				end
+				-- Clear Keeper mode BEFORE set_cool(false) so CopBrain:is_available_for_assignment() is not blocked
 				if bot:base().kpr_is_keeper and not cc_busy then
 					self:send_state(bot, self:get_lua_networking_text(peer_id, bot, 1), false)
+				end
+				local mov = bot:movement()
+				if mov and mov.cool and mov:cool() and not mov._switch_to_not_cool_clbk_id then
+					if mov.set_cool then
+						mov:set_cool(false)
+						bot:base()._kpr_mask_up_t = now
+					elseif mov._switch_to_not_cool then
+						mov:_switch_to_not_cool(true)
+						bot:base()._kpr_mask_up_t = now
+					end
+				elseif mov and mov.cool and not mov:cool() and not bot:base()._kpr_mask_up_t then
+					bot:base()._kpr_mask_up_t = now
+				end
+				local binv = bot:inventory()
+				if binv and binv.set_mask_visibility then
+					pcall(binv.set_mask_visibility, binv, true)
+				end
+				if just_masked_up and not cc_busy and bot:brain() then
+					bot:brain():set_objective({
+						type = 'follow',
+						scan = true,
+						haste = 'run',
+						follow_unit = player_unit,
+					})
 				end
 			end
 
 			if self:can_change_state(bot) then
 				local obj = bot:brain() and bot:brain():objective()
+				if obj and obj.type == 'defend_area' and (obj.kpr_hostage_approach or obj.kpr_hostage_tie) then
+					local tciv = obj.kpr_target_civ
+					local tciv_tied = alive(tciv) and tciv:brain() and tciv:brain().is_tied and tciv:brain():is_tied()
+					local arrived_shout = obj.kpr_hostage_approach and alive(tciv) and mvec3_dis(bot:position(), tciv:position()) <= 850
+					local expired = not obj.kpr_expire_t or now >= obj.kpr_expire_t or not alive(tciv) or tciv_tied or arrived_shout
+					if expired then
+						if arrived_shout and alive(tciv) and not tciv_tied and tciv:brain() and tciv:brain().on_intimidated then
+							self._hostage_shout_t[tciv:key()] = now
+							if bot:sound() then
+								bot:sound():say('f02x_sin', true)
+							end
+							tciv:brain():on_intimidated(1, bot)
+						end
+						if alive(player_unit) and not bot:base().kpr_is_keeper then
+							bot:brain():set_objective({
+								type = 'follow',
+								scan = true,
+								follow_unit = player_unit,
+							})
+						else
+							bot:brain():set_objective(nil)
+						end
+						obj = bot:brain():objective()
+					end
+				end
 				local scan_obj = obj
 				while scan_obj do
 					if scan_obj.kpr_hostage_tie then
@@ -649,7 +1622,7 @@ function Keepers:try_assign_bot_hostage_control(t)
 				if not cc_busy and (allow_keeper or not bot:base().kpr_is_keeper) then
 					local mov = bot:movement()
 					local carrying = mov and mov.carrying_bag and mov:carrying_bag()
-					if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_convert_joker and not obj.kpr_hostage_tie)) then
+					if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_convert_joker and not obj.kpr_hostage_tie and not obj.kpr_escort_hostage and not obj.kpr_pager_answer)) then
 						table.insert(free_bots, bot)
 					end
 				end
@@ -657,40 +1630,250 @@ function Keepers:try_assign_bot_hostage_control(t)
 		end
 	end
 
+Keepers.BOT_CABLE_TIES = 4
+Keepers._bot_cable_ties = Keepers._bot_cable_ties or {}
+
+function Keepers:get_bot_cable_ties_left(bot_unit)
+	if not alive(bot_unit) then
+		return 0
+	end
+	local key = bot_unit:key()
+	if self._bot_cable_ties[key] == nil then
+		self._bot_cable_ties[key] = self.BOT_CABLE_TIES
+	end
+	return self._bot_cable_ties[key]
+end
+
+function Keepers:consume_bot_cable_tie(bot_unit)
+	if not alive(bot_unit) then
+		return
+	end
+	local key = bot_unit:key()
+	local cur = self:get_bot_cable_ties_left(bot_unit)
+	self._bot_cable_ties[key] = math.max(0, cur - 1)
+end
+
+function Keepers:tie_civilian_by_bot(civ, bot)
+	if not alive(civ) or not alive(bot) then
+		return false
+	end
+	local inter = civ:interaction()
+	local brain = civ:brain()
+	if not inter or not brain or (brain.is_tied and brain:is_tied()) then
+		return false
+	end
+	if inter.tweak_data ~= 'intimidate' or not inter:active() or inter:disabled() then
+		return false
+	end
+	if self:get_bot_cable_ties_left(bot) <= 0 then
+		return false
+	end
+
+	self:consume_bot_cable_tie(bot)
+	inter:remove_interact()
+	inter:set_active(false)
+	if bot:sound() then
+		pcall(bot:sound().play, bot:sound(), 'cable_tie_apply')
+	end
+	local aggressor = (managers.player and managers.player:player_unit()) or bot
+	local can_flee = not (managers.player and managers.player:has_category_upgrade('player', 'super_syndrome'))
+	if brain.on_tied then
+		brain:on_tied(aggressor, false, can_flee)
+	end
+	if self.HCDebug and self.HCDebug:is_enabled() then
+		self.HCDebug:event('EXEC', 'Bot amarrou civil: ' .. tostring(civ:key()))
+	end
+	return true
+end
+
+function Keepers:get_total_bot_cable_ties_left()
+	local total = 0
+	local gstate = managers.groupai and managers.groupai:state()
+	for _, record in pairs(gstate and gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		if alive(bot) then
+			total = total + self:get_bot_cable_ties_left(bot)
+		end
+	end
+	return total
+end
+
+function Keepers:_record_active_debug_bots(all_bots)
+	if not self.HCDebug or not self.HCDebug:is_enabled() then
+		return
+	end
+	for _, bot in ipairs(all_bots) do
+		if alive(bot) then
+			local inv = bot:inventory()
+			local eq = inv and inv.equipped_unit and inv:equipped_unit()
+			local eqb = alive(eq) and eq:base()
+			local mov = bot:movement()
+			self.HCDebug:record_bot({
+				name = (managers.criminals and managers.criminals:character_name_by_unit(bot)) or 'bot',
+				cool = mov and mov.cool and mov:cool(),
+				keeper = bot:base().kpr_is_keeper == true,
+				awaken = bot:base().kpr_awaken,
+				can_chg = self:can_change_state(bot),
+				sil = _bot_has_silencer(bot),
+				weapon = eqb and eqb._factory_id or (eqb and eqb._name_id) or 'none'
+			})
+		end
+	end
+end
+
+function Keepers:_record_active_debug_scan(civilians, ties_left)
+	if not self.HCDebug or not self.HCDebug:is_enabled() then
+		return
+	end
+	local cam_tot, cam_act, cam_titan = 0, 0, 0
+	if SecurityCamera and SecurityCamera.cameras then
+		for _, cam in ipairs(SecurityCamera.cameras) do
+			if alive(cam) then
+				cam_tot = cam_tot + 1
+				local cbase = cam:base()
+				if cbase and not cbase._destroyed and cbase._detection_interval then
+					cam_act = cam_act + 1
+					if self._kpr_titan_cams[cam:key()] or not _get_camera_destructible_body(cam) then
+						cam_titan = cam_titan + 1
+					end
+				end
+			end
+		end
+	end
+	local enemies = managers.enemy and managers.enemy:all_enemies() or {}
+	local guard_tot = 0
+	for _, edata in pairs(enemies) do
+		if alive(edata and edata.unit) and edata.unit:character_damage() and not edata.unit:character_damage():dead() then
+			guard_tot = guard_tot + 1
+		end
+	end
+	local civ_tot, civ_tied, civ_inter = 0, 0, 0
+	for _, cdata in pairs(civilians or {}) do
+		local civ = cdata and cdata.unit
+		if alive(civ) then
+			civ_tot = civ_tot + 1
+			local cbrain = civ:brain()
+			local cinter = civ:interaction()
+			if cbrain and cbrain.is_tied and cbrain:is_tied() then
+				civ_tied = civ_tied + 1
+			elseif cinter and cinter.tweak_data == 'intimidate' and cinter:active() then
+				civ_inter = civ_inter + 1
+			end
+		end
+	end
+	self.HCDebug:record_scan({
+		cams_tot = cam_tot,
+		cams_act = cam_act,
+		cams_titan = cam_titan,
+		cams_los = 0,
+		guards_tot = guard_tot,
+		guards_los = 0,
+		civs_tot = civ_tot,
+		civs_tied = civ_tied,
+		civs_inter = civ_inter,
+		ties_left = ties_left or 0
+	})
+end
+
+	if dbg_on then
+		self:_record_active_debug_bots(all_bots)
+	end
+
+	-- Execute coordinated stealth plan immediately when player masks up
+	if self._stealth_plan then
+		self:_execute_stealth_plan(aggressive, now)
+	end
+
+	local tied_civs = {}
+	for _, civ_data in pairs(civilians) do
+		local civ = civ_data and civ_data.unit
+		local cbrain = alive(civ) and civ:brain()
+		if cbrain and cbrain.is_tied and cbrain:is_tied() then
+			table.insert(tied_civs, civ)
+		end
+	end
+
+	-- 0) HIGHEST PRIORITY: Shoot cameras (and aggressive guards) BEFORE tying/intimidating
+	local cam_bots = {}
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		local ucd = alive(bot) and bot:character_damage()
+		if alive(bot) and ucd and not (ucd.need_revive and ucd:need_revive()) and not (ucd.arrested and ucd:arrested()) and not (ucd.dead and ucd:dead()) then
+			table.insert(cam_bots, bot)
+		end
+	end
+	if #cam_bots > 0 then
+		-- Priority 1: Cameras FIRST
+		self:_try_bot_shoot_cameras(cam_bots, is_stealth, aggressive, tied_civs, now)
+		-- Priority 2: Coordinated Pagers (free bots answer active pagers in parallel)
+		if is_stealth then
+			self:_try_bot_answer_pagers(free_bots, player_unit, peer_id)
+		end
+		-- Priority 3: Guards in Aggressive mode (alerted, near player, or near bot)
+		if is_stealth and aggressive then
+			self:_try_bot_shoot_guards_aggressive(cam_bots, player_unit, now)
+		end
+	end
+
 	if #free_bots == 0 or (is_stealth and not can_mask_in_stealth) then
+		if dbg_on then
+			dbg:event('INFO', string.format('skip tie: free_bots=%d, can_mask=%s', #free_bots, tostring(can_mask_in_stealth)), 'skip_tie')
+			dbg:end_tick(now)
+		end
 		return
 	end
 
-	local civilians = managers.enemy and managers.enemy:all_civilians() or {}
-	local ties_left = 0
-	if managers.player then
-		local eq = managers.player._equipment and managers.player._equipment.specials and managers.player._equipment.specials.cable_tie
-		if type(eq) == 'table' and eq.amount ~= nil then
-			local raw = type(eq.amount) == 'table' and eq.amount[1] or eq.amount
-			local ok, val = pcall(Application.digest_value, Application, raw, false)
-			if ok and tonumber(val) then
-				ties_left = tonumber(val)
-			elseif tonumber(raw) then
-				ties_left = tonumber(raw)
+	local ties_left = self:get_total_bot_cable_ties_left()
+	local available_ties = math.max(0, ties_left - inflight_ties)
+	if dbg_on then
+		self:_record_active_debug_scan(civilians, ties_left)
+	end
+
+	-- 1) Immediate tie for civilians already within reach of ANY active bot
+	for _, bot in ipairs(all_bots) do
+		if available_ties <= 0 then
+			break
+		end
+		if self:get_bot_cable_ties_left(bot) > 0 then
+			for _, civ_data in pairs(civilians) do
+				local civ = civ_data and civ_data.unit
+				if alive(civ) then
+					local brain = civ:brain()
+					local inter = civ:interaction()
+					if brain and not (brain.is_tied and brain:is_tied()) and inter and inter.tweak_data == 'intimidate' and inter:active() and not inter:disabled() then
+						local cpos = inter:interact_position() or civ:position()
+						if mvec3_dis(bot:position(), cpos) <= 260 and self:tie_civilian_by_bot(civ, bot) then
+							available_ties = available_ties - 1
+							for fidx, fb in ipairs(free_bots) do
+								if fb == bot then
+									table.remove(free_bots, fidx)
+									break
+								end
+							end
+							break
+						end
+					end
+				end
 			end
-		elseif managers.player:has_special_equipment('cable_tie') then
-			ties_left = 1
 		end
 	end
-	local available_ties = math.max(0, ties_left - inflight_ties)
 
-	-- 1) Tie surrendered civilians on the ground (multiple bots in parallel, respecting remaining cable_ties)
+	-- 1b) Tie surrendered civilians on the ground (wide range only in stealth HC mode; local-only when HC off or loud)
+	local allow_long_range_hc = is_stealth and self.settings.hostage_control_mode
+	local tie_max_dis = allow_long_range_hc and 1400 or 650
+	local tie_player_dis = allow_long_range_hc and 1800 or 900
 	local assigned_civs = {}
 	while available_ties > 0 and #free_bots > 0 do
 		local best_civ, best_bot, best_bot_idx
-		local best_dis = 2500
+		local best_dis = tie_max_dis
 		for ckey, civ_data in pairs(civilians) do
 			local civ = civ_data and civ_data.unit
 			if alive(civ) and not assigned_civs[ckey] then
 				local brain = civ:brain()
 				local inter = civ:interaction()
-				if brain and not (brain.is_tied and brain:is_tied()) and inter and inter.tweak_data == 'intimidate' and inter:active() and not inter:disabled() and not self:is_interactable_unit_assigned(civ) then
-					local cpos = inter:interact_position() or civ:position()
+				local cpos = inter and (inter:interact_position() or civ:position()) or civ:position()
+				local near_player = not alive(player_unit) or mvec3_dis(player_unit:position(), cpos) <= tie_player_dis
+				if near_player and brain and not (brain.is_tied and brain:is_tied()) and inter and inter.tweak_data == 'intimidate' and inter:active() and not inter:disabled() and not self:is_interactable_unit_assigned(civ) then
 					for idx, bot in ipairs(free_bots) do
 						local dis = mvec3_dis(bot:position(), cpos)
 						if dis <= best_dis then
@@ -730,16 +1913,47 @@ function Keepers:try_assign_bot_hostage_control(t)
 			best_bot:brain():set_objective(so)
 			table.remove(free_bots, best_bot_idx)
 			available_ties = available_ties - 1
+		elseif allow_long_range_hc then
+			local cpos = best_civ:position()
+			local tracker = managers.navigation and managers.navigation:create_nav_tracker(cpos, true)
+			local nav_pos = tracker and tracker:field_position() or cpos
+			if tracker then
+				managers.navigation:destroy_nav_tracker(tracker)
+			end
+			local nav_seg = managers.navigation and managers.navigation:get_nav_seg_from_pos(nav_pos, true)
+			best_bot:brain():set_objective({
+				type = 'defend_area',
+				kpr_hostage_tie = true,
+				kpr_expire_t = now + 4.5,
+				kpr_target_civ = best_civ,
+				pos = nav_pos,
+				nav_seg = nav_seg,
+				attitude = 'avoid',
+				stance = 'hos',
+				haste = 'run',
+				scan = true,
+				duration = 3.0,
+				followup_objective = alive(player_unit) and {
+					type = 'follow',
+					scan = true,
+					follow_unit = player_unit,
+				} or nil
+			})
+			table.remove(free_bots, best_bot_idx)
+			available_ties = available_ties - 1
+		else
+			break
 		end
 	end
 
-	-- 2) Spread out to intimidate standing/calm/alerted/fleeing civilians so they drop to the ground
+	-- 2) Shout in-place at standing/alerted civilians within range; run to any alerted civilian up to 60m; never chase Elves on Santa's Workshop
+	local is_santas_workshop = Global and Global.level_data and Global.level_data.level_id == 'cane'
+	local shout_cooldown = is_santas_workshop and 10.0 or 2.0
+	local shout_range = is_santas_workshop and 1100 or 900
 	local approached_civs = {}
-	if #free_bots > 0 then
+	local shout_bots = is_santas_workshop and all_bots or free_bots
+	if #shout_bots > 0 then
 		for ckey, civ_data in pairs(civilians) do
-			if #free_bots == 0 then
-				break
-			end
 			local civ = civ_data and civ_data.unit
 			if alive(civ) and not approached_civs[ckey] then
 				local brain = civ:brain()
@@ -747,55 +1961,138 @@ function Keepers:try_assign_bot_hostage_control(t)
 				local anim = civ:anim_data()
 				local inter = civ:interaction()
 				local already_down = (anim and anim.drop) or (inter and inter:active())
+				local is_alerted = not (civ:movement() and civ:movement():cool())
 				if brain and char_tweak and char_tweak.intimidateable and not char_tweak.is_escort and not (brain.is_tied and brain:is_tied()) and not already_down then
-					local cpos = civ:position()
-					local near_player = not alive(player_unit) or mvec3_dis(player_unit:position(), cpos) <= 2500
-					if near_player then
-						local closest_bot, closest_idx
-						local closest_dis = 2500
-						for idx, bot in ipairs(free_bots) do
-							local dis = mvec3_dis(bot:position(), cpos)
-							if dis <= closest_dis then
-								closest_dis = dis
-								closest_bot = bot
-								closest_idx = idx
-							end
-						end
-						if alive(closest_bot) then
-							approached_civs[ckey] = true
-							if closest_dis <= 900 and (not self._hostage_shout_t[ckey] or now - self._hostage_shout_t[ckey] >= 1.5) then
-								self._hostage_shout_t[ckey] = now
-								if closest_bot:sound() then
-									closest_bot:sound():say('f02x_sin', true)
+					if not self._hostage_shout_t[ckey] or (now - self._hostage_shout_t[ckey]) >= shout_cooldown then
+						local cpos = civ:position()
+						local can_chase_alerted = allow_long_range_hc and is_alerted
+						local near_player = can_chase_alerted or is_santas_workshop or not alive(player_unit) or mvec3_dis(player_unit:position(), cpos) <= 1000
+						if near_player then
+							local closest_bot, closest_idx
+							local closest_dis = is_santas_workshop and shout_range or (can_chase_alerted and 4500 or shout_range)
+							for idx, bot in ipairs(shout_bots) do
+								local dis = mvec3_dis(bot:position(), cpos)
+								if dis <= closest_dis then
+									closest_dis = dis
+									closest_bot = bot
+									closest_idx = idx
 								end
-								brain:on_intimidated(1, closest_bot)
 							end
-							if closest_dis > 250 then
-								local tracker = managers.navigation and managers.navigation:create_nav_tracker(cpos, true)
-								local nav_pos = tracker and tracker:field_position() or cpos
-								if tracker then
-									managers.navigation:destroy_nav_tracker(tracker)
-								end
-								local nav_seg = managers.navigation and managers.navigation:get_nav_seg_from_pos(nav_pos, true)
-								closest_bot:brain():set_objective({
-									type = 'defend_area',
-									kpr_hostage_approach = true,
-									pos = nav_pos,
-									nav_seg = nav_seg,
-									attitude = 'avoid',
-									stance = 'hos',
-									haste = 'run',
-									scan = true,
-									duration = 2.5,
-									followup_objective = alive(player_unit) and {
-										type = 'follow',
+							if alive(closest_bot) then
+								approached_civs[ckey] = true
+								if closest_dis <= shout_range then
+									self._hostage_shout_t[ckey] = now
+									if closest_bot:sound() then
+										closest_bot:sound():say('f02x_sin', true)
+									end
+									brain:on_intimidated(1, closest_bot)
+								elseif can_chase_alerted and not is_santas_workshop and not closest_bot:base().kpr_is_keeper then
+									local tracker = managers.navigation and managers.navigation:create_nav_tracker(cpos, true)
+									local nav_pos = tracker and tracker:field_position() or cpos
+									if tracker then
+										managers.navigation:destroy_nav_tracker(tracker)
+									end
+									local nav_seg = managers.navigation and managers.navigation:get_nav_seg_from_pos(nav_pos, true)
+									closest_bot:brain():set_objective({
+										type = 'defend_area',
+										kpr_hostage_approach = true,
+										kpr_expire_t = now + 4.5,
+										kpr_target_civ = civ,
+										pos = nav_pos,
+										nav_seg = nav_seg,
+										attitude = 'avoid',
+										stance = 'hos',
+										haste = 'run',
 										scan = true,
-										follow_unit = player_unit,
-									} or nil
-								})
+										duration = 1.5,
+										followup_objective = alive(player_unit) and {
+											type = 'follow',
+											scan = true,
+											follow_unit = player_unit,
+										} or nil
+									})
+									table.remove(shout_bots, closest_idx)
+								end
 							end
-							table.remove(free_bots, closest_idx)
 						end
+					end
+				end
+			end
+		end
+	end
+
+	-- 2b) Prolonged containment & hostage patrol (Stealth HC only; keep at least 1 bot near player for distant patrols)
+	if not is_santas_workshop and is_stealth and self.settings.hostage_control_mode and #free_bots > 0 then
+		local refresh_cooldown = 6.0
+		local patrol_candidates = {}
+		for ckey, civ_data in pairs(civilians) do
+			local civ = civ_data and civ_data.unit
+			if alive(civ) and not approached_civs[ckey] then
+				local brain = civ:brain()
+				local char_tweak = civ:base() and civ:base().char_tweak and civ:base():char_tweak()
+				local anim = civ:anim_data()
+				if brain and char_tweak and char_tweak.intimidateable and not char_tweak.is_escort and not (brain.is_tied and brain:is_tied()) and (anim and anim.drop) then
+					local last_t = self._hostage_shout_t[ckey] or 0
+					if (now - last_t) >= refresh_cooldown then
+						table.insert(patrol_candidates, { key = ckey, unit = civ, pos = civ:position(), last_t = last_t })
+					end
+				end
+			end
+		end
+
+		table.sort(patrol_candidates, function(a, b)
+			return a.last_t < b.last_t
+		end)
+
+		for _, cand in ipairs(patrol_candidates) do
+			if #free_bots == 0 then
+				break
+			end
+			local best_bot, best_idx
+			local best_dis = (#free_bots > 1) and 3500 or 1800
+			for idx, bot in ipairs(free_bots) do
+				local dis = mvec3_dis(bot:position(), cand.pos)
+				if dis <= best_dis then
+					best_dis = dis
+					best_bot = bot
+					best_idx = idx
+				end
+			end
+			if alive(best_bot) then
+				if best_dis <= shout_range then
+					self._hostage_shout_t[cand.key] = now
+					if best_bot:sound() then
+						best_bot:sound():say('f02x_sin', true)
+					end
+					cand.unit:brain():on_intimidated(1, best_bot)
+				elseif not best_bot:base().kpr_is_keeper then
+					local obj = best_bot:brain() and best_bot:brain():objective()
+					if not (obj and obj.kpr_hostage_approach) then
+						local tracker = managers.navigation and managers.navigation:create_nav_tracker(cand.pos, true)
+						local nav_pos = tracker and tracker:field_position() or cand.pos
+						if tracker then
+							managers.navigation:destroy_nav_tracker(tracker)
+						end
+						local nav_seg = managers.navigation and managers.navigation:get_nav_seg_from_pos(nav_pos, true)
+						best_bot:brain():set_objective({
+							type = 'defend_area',
+							kpr_hostage_approach = true,
+							kpr_expire_t = now + 4.5,
+							kpr_target_civ = cand.unit,
+							pos = nav_pos,
+							nav_seg = nav_seg,
+							attitude = 'avoid',
+							stance = 'hos',
+							haste = 'run',
+							scan = true,
+							duration = 2.0,
+							followup_objective = alive(player_unit) and {
+								type = 'follow',
+								scan = true,
+								follow_unit = player_unit,
+							} or nil
+						})
+						table.remove(free_bots, best_idx)
 					end
 				end
 			end
@@ -816,6 +2113,135 @@ function Keepers:try_assign_bot_hostage_control(t)
 					haste = 'run',
 					follow_unit = player_unit,
 				})
+			end
+		end
+	end
+	if dbg_on then
+		dbg:end_tick(now)
+	end
+end
+
+Keepers._repair_obj_t = Keepers._repair_obj_t or 0
+local function _is_repairable_objective_tweak(td)
+	if type(td) ~= 'string' or td == '' then
+		return false
+	end
+	return td:match('jammed')
+		or td:match('^rewire_')
+		or td:match('reboot')
+		or td == 'circuit_breaker'
+		or td == 'circuit_breaker_off'
+		or td == 'hold_hlm_open_circuitbreaker'
+		or td == 'cas_fix_bfd_drill'
+		or td == 'fex_hold_restart_timer'
+end
+
+function Keepers:try_assign_bot_repair_objectives(t)
+	if not Network or not Network:is_server() or not self.enabled or not self.settings.teamais_can_interact then
+		return
+	end
+	local now = t or (TimerManager and TimerManager:game():time()) or 0
+	if now < self._repair_obj_t then
+		self._repair_obj_t = 0
+	end
+	if now - self._repair_obj_t < 1.2 then
+		return
+	end
+	self._repair_obj_t = now
+
+	local gstate = managers.groupai and managers.groupai:state()
+	if not gstate or not managers.interaction or self:any_player_needs_revive() then
+		return
+	end
+
+	local defending_bots = {}
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		if alive(bot) and self:can_change_state(bot) then
+			local ub = bot:base()
+			local mov = bot:movement()
+			local is_defend_mode = ub and ub.kpr_is_keeper and (ub.kpr_mode == 2 or ub.kpr_mode == 3 or ub.kpr_mode == 4) and ub.kpr_keep_position
+			local is_cool = mov and mov.cool and mov:cool()
+			local carrying = mov and mov.carrying_bag and mov:carrying_bag()
+			local cc_busy = CrewDeployables and CrewDeployables.is_bot_busy and CrewDeployables:is_bot_busy(bot)
+			if is_defend_mode and not is_cool and not carrying and not cc_busy then
+				local obj = bot:brain() and bot:brain():objective()
+				local busy = obj and (
+					obj.type == 'revive'
+					or obj.type == 'act'
+					or obj.type == 'free'
+					or obj.mkp_route
+					or obj.mkp_bag
+					or obj.kpr_reload_cover
+					or obj.kpr_threat_help
+					or obj.kpr_convert_joker
+					or obj.kpr_hostage_tie
+					or obj.kpr_escort_hostage
+					or obj.kpr_pager_answer
+					or obj.kpr_auto_repair
+					or (obj.kpr_objective and obj.interactive_unit)
+				)
+				if not busy then
+					table.insert(defending_bots, bot)
+				end
+			end
+		end
+	end
+
+	if #defending_bots == 0 then
+		return
+	end
+
+	for _, int_unit in ipairs(managers.interaction._interactive_units or {}) do
+		if #defending_bots == 0 then
+			break
+		end
+		if alive(int_unit) then
+			local inter = int_unit:interaction()
+			if inter and inter:active() and not inter:disabled() and _is_repairable_objective_tweak(inter.tweak_data) then
+				if self:is_unit_interactable(int_unit) and not self:is_interactable_unit_assigned(int_unit) then
+					local ipos = inter:interact_position() or int_unit:position()
+					local best_bot, best_idx, best_dis
+					for idx, bot in ipairs(defending_bots) do
+						local ub = bot:base()
+						local region_radius = (ub.kpr_mode == 4) and 2400 or 2000
+						if mvec3_dis(ub.kpr_keep_position, ipos) <= region_radius then
+							local dis = mvec3_dis(bot:position(), ipos)
+							if not best_dis or dis < best_dis then
+								best_dis = dis
+								best_bot = bot
+								best_idx = idx
+							end
+						end
+					end
+
+					if alive(best_bot) then
+						local ub = best_bot:base()
+						local saved_mode = ub.kpr_mode
+						local saved_pos = mvec3_cpy(ub.kpr_keep_position)
+						local so = self:get_special_objective(best_bot, false, nil, nil, int_unit)
+						if so then
+							so.kpr_auto_repair = true
+							so.kpr_ordered_by_peer_id = ub.kpr_following_peer_id or 1
+							so.haste = 'run'
+							if not so.followup_objective then
+								so.followup_objective = self:make_restore_keeper_state_objective(best_bot, saved_mode, saved_pos)
+							end
+							-- Clear Keeper lock before assigning SO (just like set_state/revive), so CopBrain allows the interaction and followup restores defense
+							ub.kpr_is_keeper = false
+							ub.kpr_mode = 1
+							ub.kpr_keep_position = nil
+							local bbrain = best_bot:brain()
+							if bbrain and bbrain._logic_data then
+								bbrain._logic_data.kpr_is_keeper = false
+								bbrain._logic_data.kpr_mode = 1
+								bbrain._logic_data.kpr_keep_position = nil
+							end
+							bbrain:set_objective(so)
+							table.remove(defending_bots, best_idx)
+						end
+					end
+				end
 			end
 		end
 	end
@@ -1279,7 +2705,8 @@ function Keepers:get_stay_objective(unit, drop_carry, icon_override)
 	local ub = unit:base()
 	local kpr_mode = ub.kpr_mode
 	local keep_position = ub.kpr_keep_position or unit:position()
-	if kpr_mode == 3 or kpr_mode == 4 then
+	local keep_unmasked = unit:movement() and unit:movement():cool() and managers.groupai:state():whisper_mode() and _is_player_unmasked(managers.player and managers.player:player_unit())
+	if (kpr_mode == 3 or kpr_mode == 4) and not keep_unmasked then
 		return {
 			type = 'defend_area',
 			kpr_drop_carry = drop_carry,
@@ -1392,7 +2819,7 @@ function Keepers:can_change_state(unit)
 	if brain then
 		local objective = brain.objective and brain:objective()
 		if objective and objective.forced then
-			if managers.groupai:state():whisper_mode() and not unit:base().kpr_awaken then
+			if managers.groupai:state():whisper_mode() and not unit:base().kpr_awaken and not self.settings.hostage_control_mode then
 				return false
 			end
 		end
@@ -1482,7 +2909,7 @@ function Keepers:set_state(unit_text_ref, is_keeper, forced_position, icon_overr
 		local can_check_so = true
 		if forced_position then
 			can_check_so = false
-		elseif u_base.kpr_awaken ~= 2 and managers.groupai:state():whisper_mode() then
+		elseif (u_base.kpr_awaken ~= 2 or _is_player_unmasked(managers.player and managers.player:player_unit())) and managers.groupai:state():whisper_mode() then
 			can_check_so = false
 			local is_spotter = CrewAbilitySpotter and managers.player:has_category_upgrade('team', CrewAbilitySpotter.ability_name)
 			icon_override = is_spotter and 'kpr_look' or 'ai_stopped'
@@ -1713,12 +3140,21 @@ end)
 
 Hooks:Add('BaseNetworkSessionOnLoadComplete', 'BaseNetworkSessionOnLoadComplete_KPR', function(local_peer, id)
 	Keepers:load_settings()
+	Keepers.settings.hostage_control_mode = false
+	Keepers._kpr_was_unmasked = false
+	Keepers._stealth_plan = nil
+	Keepers._plan_contour_t = {}
 	Keepers._hostage_control_t = 0
 	Keepers._convert_joker_t = 0
 	Keepers._hostage_shout_t = {}
+	Keepers._kpr_titan_cams = {}
+	Keepers._kpr_cam_hits = {}
+	Keepers._bot_cable_ties = {}
+	Keepers._kpr_titan_warn_t = {}
 	Keepers._reload_cover_t = {}
 	Keepers._bag_loot_t = {}
 	Keepers._threat_help_t = {}
+	Keepers:save_settings()
 	if id == 1 then
 		Keepers.enabled = true
 		Keepers.clients[1] = true
@@ -1811,11 +3247,513 @@ Hooks:Add('MenuManagerInitialize', 'MenuManagerInitialize_KPR', function(menu_ma
 		end
 	end
 
+function Keepers:_get_cable_ties_left()
+	local ties_left = 0
+	if managers.player then
+		local eq = managers.player._equipment and managers.player._equipment.specials and managers.player._equipment.specials.cable_tie
+		if type(eq) == 'table' and eq.amount ~= nil then
+			local raw = type(eq.amount) == 'table' and eq.amount[1] or eq.amount
+			local ok, val = pcall(Application.digest_value, Application, raw, false)
+			if ok and tonumber(val) then
+				ties_left = tonumber(val)
+			elseif tonumber(raw) then
+				ties_left = tonumber(raw)
+			end
+		elseif managers.player:has_special_equipment('cable_tie') then
+			ties_left = 1
+		end
+	end
+	return ties_left
+end
+
+function Keepers:_get_hostage_counts()
+	local free_count = 0
+	local tied_count = 0
+	local civilians = managers.enemy and managers.enemy:all_civilians() or {}
+	for _, civ_data in pairs(civilians) do
+		local civ = civ_data and civ_data.unit
+		if alive(civ) then
+			local cd = civ:character_damage()
+			if not (cd and cd.dead and cd:dead()) then
+				local brain = civ:brain()
+				if brain and brain.is_tied and brain:is_tied() then
+					tied_count = tied_count + 1
+				else
+					local ct = civ:base() and civ:base().char_tweak and civ:base():char_tweak()
+					if not (ct and ct.is_escort) then
+						free_count = free_count + 1
+					end
+				end
+			end
+		end
+	end
+	return free_count, tied_count
+end
+
+function Keepers:escort_exposed_hostage_to_player()
+	if not Network or not Network:is_server() or not Utils or not Utils:IsInHeist() then
+		return
+	end
+	local gstate = managers.groupai and managers.groupai:state()
+	local player_unit = managers.player and managers.player:player_unit()
+	if not gstate or not alive(player_unit) then
+		return
+	end
+
+	local peer_id = managers.network and managers.network:session() and managers.network:session():local_peer():id() or 1
+	local ppos = player_unit:position()
+
+	-- Track civilians already being escorted by a bot
+	local busy_civs = {}
+	local free_bots = {}
+	for _, record in pairs(gstate:all_AI_criminals() or {}) do
+		local bot = record and record.unit
+		local ucd = alive(bot) and bot:character_damage()
+		if alive(bot) and ucd and not (ucd.need_revive and ucd:need_revive()) and not (ucd.arrested and ucd:arrested()) and not (ucd.dead and ucd:dead()) then
+			local obj = bot:brain() and bot:brain():objective()
+			local scan_obj = obj
+			while scan_obj do
+				if scan_obj.kpr_escort_civ and alive(scan_obj.kpr_escort_civ) then
+					busy_civs[scan_obj.kpr_escort_civ:key()] = true
+				end
+				scan_obj = scan_obj.followup_objective
+			end
+
+			local cc_busy = CrewDeployables and CrewDeployables.bag_collectors and CrewDeployables.bag_collectors[bot:key()]
+			if self:can_change_state(bot) and not cc_busy then
+				local mov = bot:movement()
+				local carrying = mov and mov.carrying_bag and mov:carrying_bag()
+				if not carrying and (not obj or (obj.type ~= 'revive' and obj.type ~= 'act' and obj.type ~= 'free' and not obj.mkp_route and not obj.mkp_bag and not obj.kpr_reload_cover and not obj.kpr_threat_help and not obj.kpr_convert_joker and not obj.kpr_hostage_tie and not obj.kpr_escort_hostage)) then
+					table.insert(free_bots, bot)
+				end
+			end
+		end
+	end
+
+	if #free_bots == 0 then
+		if managers.hud then
+			managers.hud:show_hint({ text = "Nenhum bot livre para escoltar refem." })
+		end
+		return
+	end
+
+	-- Find tied civilian most in need (preferring one near/threatened by a Titan camera, then farthest from player)
+	local best_civ
+	local best_titan = false
+	local best_dist = -1
+	local civilians = managers.enemy and managers.enemy:all_civilians() or {}
+	for ckey, civ_data in pairs(civilians) do
+		local civ = civ_data and civ_data.unit
+		if alive(civ) and not busy_civs[ckey] then
+			local cd = civ:character_damage()
+			local cbrain = civ:brain()
+			local cobj = cbrain and cbrain:objective()
+			local already_following = cobj and cobj.type == 'follow'
+			if not (cd and cd.dead and cd:dead()) and cbrain and cbrain.is_tied and cbrain:is_tied() and not already_following then
+				local cpos = civ:position()
+				local near_titan = false
+				if SecurityCamera and SecurityCamera.cameras then
+					local single = { civ }
+					for _, cam in ipairs(SecurityCamera.cameras) do
+						local cbase = alive(cam) and cam:base()
+						if cbase and not cbase._destroyed and self._kpr_titan_cams[cam:key()] then
+							local cam_pos = cbase._pos or cam:position()
+							if mvec3_dis(cam_pos, cpos) <= 1200 or _camera_threatens_tied_civs(cam, cbase, single) then
+								near_titan = true
+								break
+							end
+						end
+					end
+				end
+				local dist = mvec3_dis(ppos, cpos)
+				if (near_titan and not best_titan) or (near_titan == best_titan and dist > best_dist) then
+					best_civ = civ
+					best_titan = near_titan
+					best_dist = dist
+				end
+			end
+		end
+	end
+
+	if not alive(best_civ) then
+		if managers.hud then
+			managers.hud:show_hint({ text = "Nenhum refem amarrado disponivel para escoltar." })
+		end
+		return
+	end
+
+	-- Pick closest free bot to the target civilian
+	local target_pos = best_civ:position()
+	local best_bot
+	local best_bot_dis = math.huge
+	for _, bot in ipairs(free_bots) do
+		local d = mvec3_dis(bot:position(), target_pos)
+		if d < best_bot_dis then
+			best_bot_dis = d
+			best_bot = bot
+		end
+	end
+
+	if not alive(best_bot) then
+		return
+	end
+
+	-- Awaken bot if in stealth
+	best_bot:base().kpr_awaken = 2
+	local mov = best_bot:movement()
+	if mov and (not mov.cool or mov:cool()) then
+		if mov._switch_to_not_cool then
+			mov:_switch_to_not_cool(true)
+		elseif mov.set_cool then
+			mov:set_cool(false)
+		end
+	end
+	if best_bot:base().kpr_is_keeper then
+		self:send_state(best_bot, self:get_lua_networking_text(peer_id, best_bot, 1), false)
+	end
+
+	local tracker = managers.navigation and managers.navigation:create_nav_tracker(target_pos, true)
+	local nav_pos = tracker and tracker:field_position() or target_pos
+	if tracker then
+		managers.navigation:destroy_nav_tracker(tracker)
+	end
+	local nav_seg = managers.navigation and managers.navigation:get_nav_seg_from_pos(nav_pos, true)
+
+	local escort_data = {
+		bot_unit = best_bot,
+		civ_unit = best_civ,
+		player_unit = player_unit,
+		wait_tries = 0
+	}
+
+	if managers.hud then
+		managers.hud:show_hint({ text = "Bot enviado para escoltar refem ate voce." })
+	end
+
+	if best_bot_dis <= 200 then
+		self:on_escort_reached_hostage(escort_data)
+		return
+	end
+
+	best_bot:brain():set_objective({
+		kpr_escort_hostage = true,
+		kpr_escort_civ = best_civ,
+		type = 'defend_area',
+		attitude = 'avoid',
+		stance = 'hos',
+		haste = 'run',
+		pose = 'stand',
+		interrupt_health = 0.4,
+		interrupt_dis = 0,
+		duration = 0.2,
+		nav_seg = nav_seg,
+		pos = nav_pos,
+		complete_clbk = callback(self, self, 'on_escort_reached_hostage', escort_data),
+		fail_clbk = function()
+			if alive(best_bot) and alive(player_unit) and best_bot:brain() then
+				best_bot:brain():set_objective({
+					type = 'follow',
+					scan = true,
+					follow_unit = player_unit,
+				})
+			end
+		end
+	})
+end
+
+function Keepers:on_escort_reached_hostage(data)
+	local bot = data and data.bot_unit
+	local civ = data and data.civ_unit
+	local player_unit = data and data.player_unit
+	if not alive(bot) or not bot:brain() then
+		return
+	end
+	if not alive(civ) or not civ:brain() or not (civ:brain().is_tied and civ:brain():is_tied()) then
+		if alive(player_unit) then
+			bot:brain():set_objective({ type = 'follow', scan = true, follow_unit = player_unit })
+		end
+		return
+	end
+
+	local moved = civ:brain():on_hostage_move_interaction(bot, 'move')
+	if not moved then
+		if alive(player_unit) then
+			bot:brain():set_objective({ type = 'follow', scan = true, follow_unit = player_unit })
+		end
+		return
+	end
+
+	if not alive(player_unit) then
+		return
+	end
+
+	local ppos = player_unit:position()
+	local tracker = managers.navigation and managers.navigation:create_nav_tracker(ppos, true)
+	local nav_pos = tracker and tracker:field_position() or ppos
+	if tracker then
+		managers.navigation:destroy_nav_tracker(tracker)
+	end
+	local nav_seg = managers.navigation and managers.navigation:get_nav_seg_from_pos(nav_pos, true)
+
+	bot:brain():set_objective({
+		kpr_escort_hostage = true,
+		kpr_escort_civ = civ,
+		type = 'defend_area',
+		attitude = 'avoid',
+		stance = 'hos',
+		haste = 'run',
+		pose = 'stand',
+		interrupt_health = 0.4,
+		interrupt_dis = 0,
+		duration = 0.2,
+		nav_seg = nav_seg,
+		pos = nav_pos,
+		complete_clbk = callback(self, self, 'on_escort_reached_player', data),
+		fail_clbk = function()
+			if alive(civ) and civ:brain() and civ:anim_data() and civ:anim_data().stand then
+				civ:brain():on_hostage_move_interaction(bot, 'stay')
+			end
+			if alive(bot) and alive(player_unit) and bot:brain() then
+				bot:brain():set_objective({ type = 'follow', scan = true, follow_unit = player_unit })
+			end
+		end
+	})
+end
+
+function Keepers:on_escort_reached_player(data)
+	local bot = data and data.bot_unit
+	local civ = data and data.civ_unit
+	local player_unit = data and data.player_unit
+	if not alive(bot) or not bot:brain() then
+		return
+	end
+
+	if alive(civ) and civ:brain() and civ:brain().is_tied and civ:brain():is_tied() then
+		local ppos = alive(player_unit) and player_unit:position() or bot:position()
+		local dis = mvec3_dis(civ:position(), ppos)
+		if dis > 450 and (data.wait_tries or 0) < 3 then
+			data.wait_tries = (data.wait_tries or 0) + 1
+			local tracker = managers.navigation and managers.navigation:create_nav_tracker(ppos, true)
+			local nav_pos = tracker and tracker:field_position() or ppos
+			if tracker then
+				managers.navigation:destroy_nav_tracker(tracker)
+			end
+			local nav_seg = managers.navigation and managers.navigation:get_nav_seg_from_pos(nav_pos, true)
+			bot:brain():set_objective({
+				kpr_escort_hostage = true,
+				kpr_escort_civ = civ,
+				type = 'defend_area',
+				attitude = 'avoid',
+				stance = 'hos',
+				pose = 'stand',
+				pos = nav_pos,
+				nav_seg = nav_seg,
+				duration = 1.5,
+				complete_clbk = callback(self, self, 'on_escort_reached_player', data),
+			})
+			return
+		end
+
+		if civ:anim_data() and civ:anim_data().stand then
+			civ:brain():on_hostage_move_interaction(bot, 'stay')
+		end
+	end
+
+	if alive(player_unit) then
+		bot:brain():set_objective({
+			type = 'follow',
+			scan = true,
+			follow_unit = player_unit,
+		})
+	end
+end
+
+function Keepers:open_hostage_control_modal()
+	if KeepersHostageModal and KeepersHostageModal:is_open() then
+		KeepersHostageModal:close()
+		return
+	end
+	if managers.system_menu and managers.system_menu:is_active() then
+		return
+	end
+
+	local is_pt = SystemInfo and SystemInfo:language():key() == Idstring('portuguese'):key()
+	local enabled = self.settings.hostage_control_mode == true
+	local style = self.settings.hostage_control_style or 1
+	local free_civs, tied_civs = self:_get_hostage_counts()
+	local ties_left = self:_get_cable_ties_left()
+
+	local function select_mode(new_enabled, new_style)
+		self.settings.hostage_control_mode = new_enabled
+		if new_style then
+			self.settings.hostage_control_style = new_style
+		end
+		self:save_settings()
+		self:on_hostage_control_toggled(new_enabled)
+	end
+
+	if KeepersHostageModal and managers.gui_data and managers.mouse_pointer then
+		local state_text, state_color
+		if not enabled then
+			state_text = is_pt and 'Estado: DESATIVADO' or 'State: OFF'
+			state_color = Color(0.95, 0.9, 0.55, 0.55)
+		elseif style == 2 then
+			state_text = is_pt and 'Estado: ATIVADO: Agressivo' or 'State: ON: Aggressive'
+			state_color = Color(1, 1, 0.72, 0.35)
+		else
+			state_text = is_pt and 'Estado: ATIVADO: Stealth Seguro' or 'State: ON: Safe Stealth'
+			state_color = Color(1, 0.45, 1, 0.55)
+		end
+
+		local stats_text = is_pt
+			and string.format('Civis soltos: %d   |   Civis amarrados: %d   |   Abracadeiras restantes: %d', free_civs, tied_civs, ties_left)
+			or string.format('Free civilians: %d   |   Tied civilians: %d   |   Cable ties left: %d', free_civs, tied_civs, ties_left)
+
+		local cards = {
+			{
+				hotkey = '1',
+				title = is_pt and 'Stealth Seguro' or 'Safe Stealth',
+				line1 = (enabled and style == 1) and (is_pt and 'MODO ATUAL' or 'ACTIVE MODE') or (is_pt and 'Modo Stealth' or 'Stealth Mode'),
+				desc = is_pt
+					and 'Rende/amarra civis e so atira com silenciador em cameras que ameacem refens.'
+					or 'Intimidates/ties civilians and only shoots cameras threatening tied hostages.',
+				active = (enabled and style == 1),
+				on_click = function() select_mode(true, 1) end
+			},
+			{
+				hotkey = '2',
+				title = is_pt and 'Agressivo / Controle Total' or 'Aggressive / Total Control',
+				line1 = (enabled and style == 2) and (is_pt and 'MODO ATUAL' or 'ACTIVE MODE') or (is_pt and 'Controle Total' or 'Total Control'),
+				desc = is_pt
+					and 'Libera tiro com silenciador em cameras e guardas proximos.'
+					or 'Bots with silencers freely shoot cameras and nearby guards.',
+				active = (enabled and style == 2),
+				on_click = function() select_mode(true, 2) end
+			}
+		}
+
+		if tied_civs > 0 then
+			table.insert(cards, {
+				hotkey = '3',
+				title = is_pt and 'Escoltar Refem para Mim' or 'Escort Hostage to Me',
+				line1 = is_pt and (tied_civs .. ' refem(ns) amarrado(s)') or (tied_civs .. ' tied hostage(s)'),
+				desc = is_pt
+					and 'Envia um bot livre para trazer o refem mais exposto ate a sua posicao.'
+					or 'Sends a free bot to bring the most exposed hostage to your position.',
+				accent = 'warn',
+				on_click = function() Keepers:escort_exposed_hostage_to_player() end
+			})
+		end
+
+		local actions = {}
+		if enabled then
+			table.insert(actions, {
+				hotkey = '4',
+				text = is_pt and '[4] Desligar Controle de Refens' or '[4] Turn Off Hostage Control',
+				style = 'danger',
+				callback = function() select_mode(false, nil) end
+			})
+		end
+		table.insert(actions, {
+			hotkey = 'esc',
+			text = is_pt and '[ESC] Cancelar' or '[ESC] Cancel',
+			style = 'default',
+			callback = function() end
+		})
+
+		KeepersHostageModal:show({
+			title = is_pt and 'CONTROLE DE REFENS' or 'HOSTAGE CONTROL',
+			state_text = state_text,
+			state_color = state_color,
+			stats_text = stats_text,
+			cards = cards,
+			actions = actions
+		})
+		return
+	end
+
+	if not QuickMenu then
+		self.settings.hostage_control_mode = not self.settings.hostage_control_mode
+		self:save_settings()
+		self:on_hostage_control_toggled(self.settings.hostage_control_mode)
+		return
+	end
+
+	local title, msg
+	local options = {}
+
+	if is_pt then
+		local status_txt = not enabled and 'DESATIVADO' or (style == 2 and 'ATIVADO: Agressivo' or 'ATIVADO: Stealth Seguro')
+		title = 'Controle de Refens'
+		msg = 'Estado atual: ' .. status_txt .. '\n'
+			.. string.format('Civis soltos: %d | Civis amarrados: %d | Abracadeiras: %d\n\n', free_civs, tied_civs, ties_left)
+			.. '1. Stealth Seguro: rende/amarra civis e so atira com silenciador em cameras que ameacem refens amarrados.\n'
+			.. '2. Agressivo / Controle Total: libera tiro com silenciador em cameras e guardas.'
+
+		local lbl_safe = (enabled and style == 1) and '[ATUAL] Stealth Seguro' or 'Stealth Seguro'
+		local lbl_aggr = (enabled and style == 2) and '[ATUAL] Agressivo / Controle Total' or 'Agressivo / Controle Total'
+
+		table.insert(options, { text = lbl_safe, callback = function() select_mode(true, 1) end })
+		table.insert(options, { text = lbl_aggr, callback = function() select_mode(true, 2) end })
+		if tied_civs > 0 then
+			table.insert(options, { text = 'Escoltar Refem para Mim', callback = function() Keepers:escort_exposed_hostage_to_player() end })
+		end
+		if enabled then
+			table.insert(options, { text = 'Desligar Controle de Refens', callback = function() select_mode(false, nil) end })
+		end
+		table.insert(options, { text = 'Cancelar', is_cancel_button = true })
+	else
+		local status_txt = not enabled and 'OFF' or (style == 2 and 'ON: Aggressive' or 'ON: Safe Stealth')
+		title = 'Hostage Control'
+		msg = 'Current state: ' .. status_txt .. '\n'
+			.. string.format('Free civs: %d | Tied civs: %d | Cable ties: %d\n\n', free_civs, tied_civs, ties_left)
+			.. '1. Safe Stealth: intimidates/ties civilians and only shoots cameras threatening tied hostages (silencer required).\n'
+			.. '2. Aggressive / Total Control: bots with silencers freely shoot cameras and guards.'
+
+		local lbl_safe = (enabled and style == 1) and '[ACTIVE] Safe Stealth' or 'Safe Stealth'
+		local lbl_aggr = (enabled and style == 2) and '[ACTIVE] Aggressive / Total Control' or 'Aggressive / Total Control'
+
+		table.insert(options, { text = lbl_safe, callback = function() select_mode(true, 1) end })
+		table.insert(options, { text = lbl_aggr, callback = function() select_mode(true, 2) end })
+		if tied_civs > 0 then
+			table.insert(options, { text = 'Escort Hostage to Me', callback = function() Keepers:escort_exposed_hostage_to_player() end })
+		end
+		if enabled then
+			table.insert(options, { text = 'Turn Off Hostage Control', callback = function() select_mode(false, nil) end })
+		end
+		table.insert(options, { text = 'Cancel', is_cancel_button = true })
+	end
+
+	QuickMenu:new(title, msg, options, true)
+end
+
 	function MenuCallbackHandler:KeybindHostageControl(item)
 		if Keepers.enabled then
-			Keepers.settings.hostage_control_mode = not Keepers.settings.hostage_control_mode
+			Keepers:open_hostage_control_modal()
+		end
+	end
+
+	function MenuCallbackHandler:KeybindHostageControlStyle(item)
+		if Keepers.enabled then
+			Keepers.settings.hostage_control_style = (Keepers.settings.hostage_control_style or 1) == 1 and 2 or 1
 			Keepers:save_settings()
-			Keepers:on_hostage_control_toggled(Keepers.settings.hostage_control_mode)
+			if managers.hud and Utils and Utils:IsInHeist() then
+				local is_pt = SystemInfo and SystemInfo:language():key() == Idstring('portuguese'):key()
+				local is_aggr = Keepers.settings.hostage_control_style == 2
+				local text
+				if is_pt then
+					text = is_aggr and 'Estilo Controle de Refens: Agressivo (Cameras + Guardas)' or 'Estilo Controle de Refens: Stealth Seguro'
+				else
+					text = is_aggr and 'Hostage Control Style: Aggressive (Cameras + Guards)' or 'Hostage Control Style: Safe Stealth'
+				end
+				managers.hud:show_hint({ text = text })
+			end
+		end
+	end
+
+	function MenuCallbackHandler:KeybindHCDebugToggle(item)
+		if Keepers.HCDebug then
+			Keepers.HCDebug:toggle()
 		end
 	end
 
@@ -1976,7 +3914,7 @@ function Keepers:is_unit_interactable(unit, instigator)
 			or self.covered_interactable_units and self.covered_interactable_units[unit:key()]
 		then
 			local td = interaction._tweak_data
-			local tie_ok = is_civ_tie and managers.player and managers.player:has_special_equipment('cable_tie')
+			local tie_ok = is_civ_tie and (self:get_bot_cable_ties_left(instigator) > 0)
 			if not td
 				or (td.special_equipment and not tie_ok)
 				or (td.equipment_consume and not tie_ok)
@@ -2498,7 +4436,7 @@ function Keepers:get_special_objective(bot_unit, secondary, wp_position, retriev
 		exit_animation = exit_animation,
 		hidden_weapon = hidden_weapon,
 
-		kpr_important_location = not not (obj_wp_id or CustomWaypoints:GetAssociatedObjectiveWaypoint(so_values.position, 200)),
+		kpr_important_location = not not (obj_wp_id or (CustomWaypoints and CustomWaypoints:GetAssociatedObjectiveWaypoint(so_values.position, 200))),
 		kpr_icon = icon,
 		destroy_clbk_key = false,
 		type = 'act',
@@ -2620,6 +4558,12 @@ function Keepers:on_action_started_SO(objective)
 	if status == false and not timer then
 		objective.bot_unit:brain():set_objective(objective.followup_objective)
 		return
+	end
+
+	if objective.interaction_name == 'corpse_alarm_pager' and alive(objective.interactive_unit) then
+		if managers.gameinfo and managers.gameinfo.event then
+			managers.gameinfo:event('pager', 'set_answered', tostring(objective.interactive_unit:key()))
+		end
 	end
 
 	local str = 'kpr;' .. bot_name .. ';' .. objective.interaction_name .. (objective.hidden_weapon and ';hw' or '')

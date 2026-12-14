@@ -1,0 +1,81 @@
+{
+	"kpr_options_menu_title" : "Keepers (Ordens da Equipe IA)",
+	"kpr_options_menu_desc"  : "Configura como os bots e jokers defendem posicoes, usam cobertura e fazem interacoes.",
+
+	"kpr_options_filter_mode_title" : "Exigir tecla para dar ordens",
+	"kpr_options_filter_mode_desc" : "Bloqueia ordens acidentais ao gritar, exigindo segurar 'Shift Esquerdo' junto.\nNenhum: sempre obedece | Apenas bloqueios: exige Shift para mandar ficar | Todos: exige Shift sempre.",
+
+	"kpr_options_multi_filter_mode_a" : "Nenhum (Sem filtro)",
+	"kpr_options_multi_filter_mode_b" : "Apenas para posicionar",
+	"kpr_options_multi_filter_mode_c" : "Todas as ordens",
+
+	"kpr_options_delayed_awakening_input_title" : "Segurar [Z] para acordar bot no Stealth",
+	"kpr_options_delayed_awakening_input_desc" : "Em stealth, segure [Z] por 0.5s para ativar um bot parado.\nEm combate (loud), usa o modo restante que nao esta em [F] ou [Z].",
+
+	"kpr_options_hold_primary_interaction_emulates_secondary_interaction_title" : "Segurar [F] emula [Z] (VR / Controle)",
+	"kpr_options_hold_primary_interaction_emulates_secondary_interaction_desc" : "Para controles sem tecla [Z]: segurar [F] por 0.5s executa a ordem secundaria.\nDeixe DESLIGADO se estiver usando a troca de equipamentos do Crew Commander.",
+
+	"kpr_options_teamais_can_interact_title" : "Bots interagem via Waypoints / Alt+F",
+	"kpr_options_teamais_can_interact_desc" : "Permite que bots consertem drills, abram portas e empacotem loot via marcadores ou Alt+F.",
+
+	"kpr_options_faster_but_weaker_while_carrying_title" : "Mais rapido carregando bolsas",
+	"kpr_options_faster_but_weaker_while_carrying_desc" : "Reduz pela metade a lentidao dos bots ao carregar bolsas pesadas (em troca de regeneracao de vida mais lenta enquanto carregam).",
+
+	"kpr_options_interaction_timer_multiplier_title" : "Multiplicador de tempo de interacao dos bots",
+	"kpr_options_interaction_timer_multiplier_desc" : "1.0x = velocidade normal do jogador. Valores maiores (ex: 2.0) deixam os bots mais lentos para interagir.",
+
+	"kpr_options_show_joker_health_title" : "Mostrar vida dos Jokers",
+	"kpr_options_show_joker_health_desc" : "Exibe a barra circular de vida ao lado do nome do inimigo convertido.",
+
+	"kpr_options_show_my_joker_name_title" : "Mostrar nome dos meus Jokers",
+	"kpr_options_show_my_joker_name_desc" : "Exibe seu nome personalizado acima dos seus inimigos convertidos.",
+
+	"kpr_options_send_my_joker_name_title" : "Sincronizar nome dos meus Jokers",
+	"kpr_options_send_my_joker_name_desc" : "Envia o nome personalizado dos seus jokers para outros jogadores.",
+
+	"kpr_options_show_other_jokers_names_title" : "Mostrar nomes de Jokers dos aliados",
+	"kpr_options_show_other_jokers_names_desc" : "Exibe os nomes personalizados definidos pelos seus colegas de equipe.",
+
+	"kpr_keybind_follow_title" : "Atalho: Todos os bots seguirem",
+	"kpr_keybind_follow_desc" : "Tecla rapida para chamar todos os bots posicionados de volta para voce.",
+
+	"kpr_keybind_stay_title" : "Atalho: Todos os bots defenderem",
+	"kpr_keybind_stay_desc" : "Tecla rapida para todos os bots aplicarem o modo configurado abaixo.",
+
+	"kpr_options_primary_mode_title" : "Ao apertar [F] (Grito / Waypoint)",
+	"kpr_options_primary_mode_desc" : "Define o que o bot faz quando voce mira nele (ou marca um waypoint) e aperta [F].",
+
+	"kpr_options_secondary_mode_title" : "Ao apertar [Z] (Ordem Secundaria)",
+	"kpr_options_secondary_mode_desc" : "Define o comportamento alternativo quando voce usa a tecla 'Parar IA' [Z].",
+
+	"kpr_options_keybind_mode_title" : "Ao usar Atalho (Todos os Bots)",
+	"kpr_options_keybind_mode_desc" : "Define qual modo e aplicado quando voce aperta o atalho 'Todos os bots defenderem'.",
+
+	"kpr_options_multi_interaction_mode_a" : "1. Seguir Jogador (Normal)",
+	"kpr_options_multi_interaction_mode_b" : "2. Travar no Ponto Exato (Alvo - Imovel)",
+	"kpr_options_multi_interaction_mode_c" : "3. Defender Area com Cover (Escudo - 4m)",
+	"kpr_options_multi_interaction_mode_d" : "4. Patrulhar Area (Raio 6m)",
+
+	"kpr_options_joker_name_title" : "Nome dos meus Jokers",
+	"kpr_options_joker_name_desc"  : "Define o nome exibido acima dos inimigos convertidos por voce.",
+
+	"kpr_options_joker_speed_title" : "Jokers com velocidade de TeamAI",
+	"kpr_options_joker_speed_desc"  : "Faz inimigos convertidos correrem na mesma velocidade dos bots aliados.",
+
+	"kpr_keybind_hostage_control_title" : "Atalho: Controle de Refens",
+	"kpr_keybind_hostage_control_desc"  : "Liga ou desliga o modo Controle de Refens. No Stealth, os bots colocam a mascara, correm ate voce e rendem/amarram civis proximos.",
+	"kpr_keybind_hostage_control_style_title" : "Atalho: Alternar Estilo (Furtivo / Agressivo)",
+	"kpr_keybind_hostage_control_style_desc"  : "Alterna entre Stealth Seguro (so atira em cameras que ameacam refens amarrados) e Controle Agressivo (atira em cameras e guardas com silenciador).",
+	"kpr_options_hostage_control_mode_title" : "Modo Controle de Refens (Stealth)",
+	"kpr_options_hostage_control_mode_desc"  : "Quando ativado no Stealth, os bots colocam a mascara, ficam do seu lado, intimidam civis e amarram refens consumindo suas abracadeiras.",
+	"kpr_options_hostage_control_style_title" : "Estilo de Tomada de Refens",
+	"kpr_options_hostage_control_style_desc"  : "Stealth Seguro: evita quebrar cameras ou matar guardas a toa, atirando apenas em cameras prestes a ver civis amarrados. Agressivo: libera tiro com silenciador em cameras e guardas.",
+	"kpr_options_hostage_control_style_stealth" : "Stealth Seguro",
+	"kpr_options_hostage_control_style_aggressive" : "Agressivo / Controle Total",
+	"kpr_options_hostage_control_loud_auto_title" : "Controle Automatico de Refens no Loud",
+	"kpr_options_hostage_control_loud_auto_desc"  : "No Loud, os bots intimidam civis alertados/em pe e amarram civis deitados sem estar amarrados, consumindo suas abracadeiras.",
+	"kpr_keybind_hc_debug_toggle_title" : "Atalho: Debug Controle de Refens",
+	"kpr_keybind_hc_debug_toggle_desc"  : "Liga ou desliga o painel de debug ao vivo e o log (mods/logs/keepers_hostage_debug.log).",
+	"kpr_options_hc_debug_enabled_title" : "Debug do Controle de Refens (HUD + Log)",
+	"kpr_options_hc_debug_enabled_desc"  : "Exibe painel ao vivo com estado dos bots, raycast de cameras, guardas, civis e erros de contorno."
+}

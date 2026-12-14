@@ -182,6 +182,15 @@
 			"func" : "KeybindHostageControl"
 		},
 		{
+			"type" : "keybind",
+			"id" : "kpr_keybind_hostage_control_style",
+			"title" : "kpr_keybind_hostage_control_style_title",
+			"description" : "kpr_keybind_hostage_control_style_desc",
+			"keybind_id" : "keepers_hostage_control_style",
+			"run_in_game" : true,
+			"func" : "KeybindHostageControlStyle"
+		},
+		{
 			"type" : "toggle",
 			"id" : "hostage_control_mode",
 			"title" : "kpr_options_hostage_control_mode_title",
@@ -190,12 +199,41 @@
 			"value" : "hostage_control_mode"
 		},
 		{
+			"type" : "multiple_choice",
+			"id" : "hostage_control_style",
+			"title" : "kpr_options_hostage_control_style_title",
+			"description" : "kpr_options_hostage_control_style_desc",
+			"callback" : "KeepersMenuNumericValue",
+			"items" : [
+				"kpr_options_hostage_control_style_stealth",
+				"kpr_options_hostage_control_style_aggressive"
+			],
+			"value" : "hostage_control_style"
+		},
+		{
 			"type" : "toggle",
 			"id" : "hostage_control_loud_auto",
 			"title" : "kpr_options_hostage_control_loud_auto_title",
 			"description" : "kpr_options_hostage_control_loud_auto_desc",
 			"callback" : "KeepersMenuCheckboxClbk",
 			"value" : "hostage_control_loud_auto"
+		},
+		{
+			"type" : "keybind",
+			"id" : "kpr_keybind_hc_debug_toggle",
+			"title" : "kpr_keybind_hc_debug_toggle_title",
+			"description" : "kpr_keybind_hc_debug_toggle_desc",
+			"keybind_id" : "keepers_hc_debug_toggle",
+			"run_in_game" : true,
+			"func" : "KeybindHCDebugToggle"
+		},
+		{
+			"type" : "toggle",
+			"id" : "hc_debug_enabled",
+			"title" : "kpr_options_hc_debug_enabled_title",
+			"description" : "kpr_options_hc_debug_enabled_desc",
+			"callback" : "KeepersMenuCheckboxClbk",
+			"value" : "hc_debug_enabled"
 		},
 		{
 			"type" : "multiple_choice",

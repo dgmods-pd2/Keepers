@@ -64,8 +64,18 @@
 
 	"kpr_keybind_hostage_control_title" : "Atalho: Controle de Refens",
 	"kpr_keybind_hostage_control_desc"  : "Liga ou desliga o modo Controle de Refens. No Stealth, os bots colocam a mascara, correm ate voce e rendem/amarram civis proximos.",
+	"kpr_keybind_hostage_control_style_title" : "Atalho: Alternar Estilo (Furtivo / Agressivo)",
+	"kpr_keybind_hostage_control_style_desc"  : "Alterna entre Stealth Seguro (so atira em cameras que ameacam refens amarrados) e Controle Agressivo (atira em cameras e guardas com silenciador).",
 	"kpr_options_hostage_control_mode_title" : "Modo Controle de Refens (Stealth)",
 	"kpr_options_hostage_control_mode_desc"  : "Quando ativado no Stealth, os bots colocam a mascara, ficam do seu lado, intimidam civis e amarram refens consumindo suas abracadeiras.",
+	"kpr_options_hostage_control_style_title" : "Estilo de Tomada de Refens",
+	"kpr_options_hostage_control_style_desc"  : "Stealth Seguro: evita quebrar cameras ou matar guardas a toa, atirando apenas em cameras prestes a ver civis amarrados. Agressivo: libera tiro com silenciador em cameras e guardas.",
+	"kpr_options_hostage_control_style_stealth" : "Stealth Seguro",
+	"kpr_options_hostage_control_style_aggressive" : "Agressivo / Controle Total",
 	"kpr_options_hostage_control_loud_auto_title" : "Controle Automatico de Refens no Loud",
-	"kpr_options_hostage_control_loud_auto_desc"  : "No Loud, os bots intimidam civis alertados/em pe e amarram civis deitados sem estar amarrados, consumindo suas abracadeiras."
+	"kpr_options_hostage_control_loud_auto_desc"  : "No Loud, os bots intimidam civis alertados/em pe e amarram civis deitados sem estar amarrados, consumindo suas abracadeiras.",
+	"kpr_keybind_hc_debug_toggle_title" : "Atalho: Debug Controle de Refens",
+	"kpr_keybind_hc_debug_toggle_desc"  : "Liga ou desliga o painel de debug ao vivo e o log (mods/logs/keepers_hostage_debug.log).",
+	"kpr_options_hc_debug_enabled_title" : "Debug do Controle de Refens (HUD + Log)",
+	"kpr_options_hc_debug_enabled_desc"  : "Exibe painel ao vivo com estado dos bots, raycast de cameras, guardas, civis e erros de contorno."
 }

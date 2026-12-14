@@ -6,6 +6,9 @@ local mvec3_z = mvector3.z
 
 local kpr_original_coplogictravel_enter = CopLogicTravel.enter
 function CopLogicTravel.enter(data, new_logic_name, enter_params)
+	if data and data.objective and data.objective.path_data and data.objective.path_style == 'precise' and not data.objective.path_data.points then
+		data.objective.path_data = nil
+	end
 	kpr_original_coplogictravel_enter(data, new_logic_name, enter_params)
 
 	if data.is_converted then

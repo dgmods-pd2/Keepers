@@ -92,7 +92,9 @@ local kpr_original_intimitateinteractionext_interactblocked = IntimitateInteract
 function IntimitateInteractionExt:_interact_blocked(player)
 	if _is_bot(player) then
 		if self.tweak_data == 'intimidate' then
-			return not (managers.player and managers.player:has_special_equipment('cable_tie'))
+			return not (Keepers and Keepers.get_bot_cable_ties_left and Keepers:get_bot_cable_ties_left(player) > 0)
+		elseif self.tweak_data == 'corpse_alarm_pager' then
+			return false
 		elseif self.tweak_data == 'hostage_convert' then
 			return false
 		end
@@ -102,4 +104,36 @@ function IntimitateInteractionExt:_interact_blocked(player)
 	end
 
 	return kpr_original_intimitateinteractionext_interactblocked(self, player)
+end
+
+local kpr_original_intimidateinteractionext_can_interact = IntimitateInteractionExt.can_interact
+function IntimitateInteractionExt:can_interact(player, ...)
+	if _is_bot(player) and (self.tweak_data == 'intimidate' or self.tweak_data == 'corpse_alarm_pager') then
+		return not self._disabled and self:active() and not self:_interact_blocked(player)
+	end
+	return kpr_original_intimidateinteractionext_can_interact(self, player, ...)
+end
+
+local kpr_original_intimidateinteractionext_interact = IntimitateInteractionExt.interact
+function IntimitateInteractionExt:interact(player, ...)
+	if _is_bot(player) and self.tweak_data == 'intimidate' then
+		if not self:can_interact(player) then
+			return
+		end
+		if self._tweak_data and self._tweak_data.equipment_consume and Keepers and Keepers.consume_bot_cable_tie then
+			Keepers:consume_bot_cable_tie(player)
+		end
+		self:remove_interact()
+		self:set_active(false)
+		if player:sound() then
+			pcall(player:sound().play, player:sound(), 'cable_tie_apply')
+		end
+		local aggressor = (managers.player and managers.player:player_unit()) or player
+		local can_flee = not (managers.player and managers.player:has_category_upgrade('player', 'super_syndrome'))
+		if self._unit and self._unit:brain() and self._unit:brain().on_tied then
+			self._unit:brain():on_tied(aggressor, false, can_flee)
+		end
+		return
+	end
+	return kpr_original_intimidateinteractionext_interact(self, player, ...)
 end
